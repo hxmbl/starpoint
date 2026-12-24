@@ -10,6 +10,7 @@ import (
 	"github.com/hxmbl/starpoint/internal/engine"
 	"github.com/hxmbl/starpoint/internal/model"
 	"github.com/hxmbl/starpoint/internal/provider"
+	"github.com/hxmbl/starpoint/internal/providers/brew"
 	"github.com/hxmbl/starpoint/internal/providers/system"
 	"github.com/hxmbl/starpoint/internal/report"
 )
@@ -207,7 +208,32 @@ func (e *Env) adoptOne(ctx context.Context, eng *engine.Engine, doc *config.Docu
 		}
 	}
 
-	if pkg.Provider == owner && pkg.Origin.Path != "" {
+	previousChannel := pkg.Channel
+	if pr, ok := eng.Registry().Get(owner); ok && owner == brew.Name && pr.Capabilities().Channels {
+		// The unqualified Brew lookup can find either type. Use the typed
+		// listing to know which configuration selector to write.
+		if pkg.Provider != "" && pkg.Provider != owner {
+			pkg.Channel = "" // an old provider's channel is not a Brew selector
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, eng.DiscoverTimeout())
+		installed, err := pr.Discover(lookupCtx)
+		cancel()
+		if err != nil {
+			return pkg, nil, fmt.Errorf("%s: could not verify the Homebrew installation type: %w", name, err)
+		}
+		var channels []string
+		for _, inst := range installed {
+			if inst.Name == name {
+				channels = append(channels, inst.Channel)
+			}
+		}
+		channel, err := adoptionChannel(name, pkg.Channel, channels)
+		if err != nil {
+			return pkg, nil, err
+		}
+		pkg.Channel = channel
+	}
+	if pkg.Provider == owner && pkg.Origin.Path != "" && previousChannel == pkg.Channel {
 		return pkg, &adoptSkip{Package: name, Provider: owner, Reason: "already recorded as owned by " + owner}, nil
 	}
 	if pkg.Provider != "" && pkg.Provider != owner {
@@ -217,6 +243,27 @@ func (e *Env) adoptOne(ctx context.Context, eng *engine.Engine, doc *config.Docu
 	}
 	pkg.Provider = owner
 	return pkg, nil, nil
+}
+
+// adoptionChannel returns a selector backed by a complete Brew listing. A
+// configured cask selector must be verified, not silently replaced by formula.
+func adoptionChannel(name, preferred string, observed []string) (string, error) {
+	var formula, cask bool
+	for _, channel := range observed {
+		formula = formula || channel == ""
+		cask = cask || channel == brew.ChannelCask
+	}
+	switch {
+	case cask && (preferred == brew.ChannelCask || (!formula && preferred == "")):
+		return brew.ChannelCask, nil
+	case formula && cask:
+		return "", fmt.Errorf("%s: Homebrew has both a formula and a cask with this name; nothing was recorded", name)
+	case formula && preferred == "":
+		return "", nil
+	default:
+		return "", &provider.Error{Provider: brew.Name, Op: "adopt", Kind: provider.ErrNotFound,
+			Message: name + " is not installed through Homebrew as requested; nothing was recorded"}
+	}
 }
 
 // chooseOwner asks which of several providers owns something. With nobody
@@ -280,6 +327,7 @@ func (e *Env) adoptAll(ctx context.Context, eng *engine.Engine, doc *config.Docu
 
 	var picks []model.Package
 	var skipped []adoptSkip
+nextPackage:
 	for _, name := range order {
 		items := byName[name]
 		if entry, ok := doc.Package(name); ok && entry.Provider != "" {
@@ -310,6 +358,24 @@ func (e *Env) adoptAll(ctx context.Context, eng *engine.Engine, doc *config.Docu
 		if entry, ok := doc.Package(name); ok {
 			entry.Provider, entry.Reason = pkg.Provider, pkg.Reason
 			pkg = entry
+		}
+		if owner == brew.Name {
+			for _, item := range items {
+				if item.Provider != owner {
+					continue
+				}
+				channels := item.InstalledChannels()
+				if len(channels) == 0 {
+					break
+				}
+				channel, err := adoptionChannel(name, pkg.Channel, channels)
+				if err != nil {
+					skipped = append(skipped, adoptSkip{Package: name, Provider: owner, Reason: err.Error()})
+					continue nextPackage
+				}
+				pkg.Channel = channel
+				break
+			}
 		}
 		picks = append(picks, pkg)
 	}

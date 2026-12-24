@@ -55,10 +55,10 @@ func TestUpdateDisplayNonTerminalPrintsProviderSummaries(t *testing.T) {
 	cargoP := testsupport.NewFakeProvider(cargo.Name, provider.KindRust)
 
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", nil)
+	d.PackageDone(brewP, "actionlint", false, nil)
 	// Moving to another provider prints the previous one's summary.
 	d.ProviderStart(cargoP, "qemu")
-	d.PackageDone(cargoP, "qemu", nil)
+	d.PackageDone(cargoP, "qemu", false, nil)
 	d.Finalize()
 
 	out := buf.String()
@@ -80,7 +80,7 @@ func TestUpdateDisplayTerminalBlockShowsCurrentProvider(t *testing.T) {
 	brewP := testsupport.NewFakeProvider(brew.Name, provider.KindBrew)
 	brewP.Activity = "compiling qemu"
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", nil)
+	d.PackageDone(brewP, "actionlint", false, nil)
 
 	d.mu.Lock()
 	d.start = time.Now().Add(-12*time.Minute - 34*time.Second)
@@ -147,9 +147,9 @@ func TestUpdateDisplayFailedPackageNotCompleted(t *testing.T) {
 	brewP := testsupport.NewFakeProvider(brew.Name, provider.KindBrew)
 
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", errors.New("boom"))
+	d.PackageDone(brewP, "actionlint", false, errors.New("boom"))
 	d.ProviderStart(brewP, "ripgrep")
-	d.PackageDone(brewP, "ripgrep", nil)
+	d.PackageDone(brewP, "ripgrep", false, nil)
 	d.Finalize()
 
 	out := buf.String()
@@ -166,7 +166,7 @@ func TestUpdateDisplayFailedPackageNotCompleted(t *testing.T) {
 	d2 := newUpdateDisplay(&bytes.Buffer{}, color.Off(), 2, true)
 	d2.Start()
 	d2.ProviderStart(brewP, "actionlint")
-	d2.PackageDone(brewP, "actionlint", errors.New("boom"))
+	d2.PackageDone(brewP, "actionlint", false, errors.New("boom"))
 	d2.ProviderStart(brewP, "ripgrep")
 	d2.mu.Lock()
 	lines := strings.Join(d2.blockLines(), "\n")
@@ -196,9 +196,9 @@ func TestUpdateDisplayFailedOnlyProviderStillShown(t *testing.T) {
 	cargoP := testsupport.NewFakeProvider(cargo.Name, provider.KindRust)
 
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", errors.New("boom"))
+	d.PackageDone(brewP, "actionlint", false, errors.New("boom"))
 	d.ProviderStart(cargoP, "ripgrep")
-	d.PackageDone(cargoP, "ripgrep", nil)
+	d.PackageDone(cargoP, "ripgrep", false, nil)
 	d.Finalize()
 
 	out := buf.String()
@@ -213,7 +213,7 @@ func TestUpdateDisplayFailedOnlyProviderStillShown(t *testing.T) {
 	d2 := newUpdateDisplay(&termBuf, color.Off(), 1, true)
 	d2.Start()
 	d2.ProviderStart(brewP, "actionlint")
-	d2.PackageDone(brewP, "actionlint", errors.New("boom"))
+	d2.PackageDone(brewP, "actionlint", false, errors.New("boom"))
 	d2.mu.Lock()
 	lines := strings.Join(d2.blockLines(), "\n")
 	d2.mu.Unlock()
@@ -239,8 +239,8 @@ func TestUpdateDisplayTerminalBlockShowsFailedTally(t *testing.T) {
 	d.Start()
 	brewP := testsupport.NewFakeProvider(brew.Name, provider.KindBrew)
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", errors.New("boom"))
-	d.PackageDone(brewP, "ripgrep", nil)
+	d.PackageDone(brewP, "actionlint", false, errors.New("boom"))
+	d.PackageDone(brewP, "ripgrep", false, nil)
 
 	d.mu.Lock()
 	lines := strings.Join(d.blockLines(), "\n")
@@ -260,10 +260,10 @@ func TestUpdateDisplayTerminalFinalBlockShowsResult(t *testing.T) {
 	cargoP := testsupport.NewFakeProvider(cargo.Name, provider.KindRust)
 
 	d.ProviderStart(brewP, "actionlint")
-	d.PackageDone(brewP, "actionlint", nil)
-	d.PackageDone(brewP, "ripgrep", errors.New("boom"))
+	d.PackageDone(brewP, "actionlint", false, nil)
+	d.PackageDone(brewP, "ripgrep", false, errors.New("boom"))
 	d.ProviderStart(cargoP, "qemu")
-	d.PackageDone(cargoP, "qemu", nil)
+	d.PackageDone(cargoP, "qemu", false, nil)
 
 	// Keep only the final repaint so earlier "Currently" lines don't mask the
 	// check below.
@@ -271,7 +271,7 @@ func TestUpdateDisplayTerminalFinalBlockShowsResult(t *testing.T) {
 	d.Finalize()
 	out := buf.String()
 
-	if !strings.Contains(out, "Result: 2 updated, 1 failed") {
+	if !strings.Contains(out, "Result: 2 updated, 0 unchanged, 1 failed") {
 		t.Errorf("final block should show the updated/failed result:\n%s", out)
 	}
 	if strings.Contains(out, "Currently:") {

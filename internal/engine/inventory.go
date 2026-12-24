@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -30,6 +32,16 @@ type InventoryItem struct {
 	// Requested says whether the user asked for it: RequestedYes,
 	// RequestedDependency, or RequestedUnknown when the provider cannot say.
 	Requested string `json:"requested"`
+	// Capture and compare use these to retain observed channel selectors
+	// without changing public inventory JSON or its provider/name row identity.
+	channel  string
+	channels map[string]string
+}
+
+// InstalledChannels reports the distinct selectors observed for the item.
+// An empty string in the result is the provider's default type.
+func (it InventoryItem) InstalledChannels() []string {
+	return slices.Sorted(maps.Keys(it.channels))
 }
 
 // What an inventory knows about whether a package was asked for.
@@ -225,6 +237,13 @@ wait:
 					Message: "could not ask " + p.Name() + " which packages were installed on purpose, so all of them are shown as unknown: " + a.reqErr.Error(),
 				})
 			}
+			channelsByName := map[string]map[string]string{}
+			for _, inst := range a.items {
+				if channelsByName[inst.Name] == nil {
+					channelsByName[inst.Name] = map[string]string{}
+				}
+				channelsByName[inst.Name][inst.Channel] = inst.Version
+			}
 			seen := map[string]bool{}
 			for _, inst := range a.items {
 				inst := inst
@@ -247,6 +266,8 @@ wait:
 					Scope:     inst.Scope,
 					Managed:   managed[[2]string{p.Name(), inst.Name}],
 					Requested: requestedLabel(a.requested, inst.Name),
+					channel:   inst.Channel,
+					channels:  channelsByName[inst.Name],
 				})
 				row.Count++
 			}

@@ -29,6 +29,8 @@ type Operation struct {
 	SoleCopy bool `json:"sole_copy,omitempty"`
 	// Reason explains why recovery is or is not safe.
 	Reason string `json:"reason,omitempty"`
+	// unknownTarget means a committed regular configuration was not verified.
+	unknownTarget bool
 }
 
 // Restorable reports whether the temporary file can be promoted back into place
@@ -85,6 +87,18 @@ func NewDefault() (*Detector, error) {
 func (d *Detector) Detect() ([]Operation, error) {
 	var ops []Operation
 
+	if d.configPath != "" {
+		path := d.configPath + ".tmp"
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspecting %s: %w", path, err)
+		}
+		return []Operation{configTemp(path, info)}, nil
+	}
+
 	// Scan for temporary config files (.tmp suffix)
 	tmpOps, err := d.detectTempFiles()
 	if err != nil {
@@ -128,45 +142,36 @@ func (d *Detector) detectTempFiles() ([]Operation, error) {
 			continue
 		}
 
-		path := filepath.Join(d.configDir, name)
-		op := Operation{
-			Type:        "temp_config",
-			Path:        path,
-			Timestamp:   info.ModTime(),
-			Recoverable: false,
-		}
-
-		// Check if the target file exists.
-		targetPath := op.Target()
-		targetInfo, err := os.Stat(targetPath)
-		switch {
-		case err == nil:
-			if targetInfo.ModTime().After(info.ModTime()) {
-				// Target is newer - the temp file is stale and safe to remove
-				op.Recoverable = true
-				op.Reason = "target file is newer; temporary file is stale"
-			} else {
-				// The target is older or equally new, which is exactly what a crash
-				// between writing the temp file and renaming it looks like. The
-				// target itself is never left half-written, because the rename is
-				// the only step that publishes it, so committed state is intact.
-				// The temp file holds a write that never completed.
-				op.Recoverable = false
-				op.Reason = "target config is intact; this is an uncommitted write from an interrupted run"
-			}
-		case os.IsNotExist(err):
-			// No config at all. The write finished but was never published, so
-			// this file is the only copy of the user's declared state.
-			op.SoleCopy = true
-			op.Reason = "the configuration is missing; this file is the only copy of it"
-		default:
-			op.Reason = "could not inspect target config; preserve temporary data and inspect manually"
-		}
-
-		ops = append(ops, op)
+		ops = append(ops, configTemp(filepath.Join(d.configDir, name), info))
 	}
 
 	return ops, nil
+}
+
+// configTemp distinguishes a stale temp, a pending write, and a possible sole
+// copy. Nonregular paths are never automatically discarded.
+func configTemp(path string, info os.FileInfo) Operation {
+	verdict := Operation{Type: "temp_config", Path: path, Timestamp: info.ModTime()}
+	if !info.Mode().IsRegular() {
+		verdict.unknownTarget = true
+		verdict.Reason = "temporary configuration is not a regular file; preserve it for manual inspection"
+		return verdict
+	}
+	target, err := os.Stat(verdict.Target())
+	switch {
+	case os.IsNotExist(err):
+		verdict.SoleCopy = true
+		verdict.Reason = "the configuration is missing; this file is the only copy of it"
+	case err != nil || !target.Mode().IsRegular():
+		verdict.unknownTarget = true
+		verdict.Reason = "could not verify the target configuration; preserve temporary data and inspect manually"
+	case target.ModTime().After(info.ModTime()):
+		verdict.Recoverable = true
+		verdict.Reason = "target file is newer; temporary file is stale"
+	default:
+		verdict.Reason = "target config is intact; this is an uncommitted write from an interrupted run"
+	}
+	return verdict
 }
 
 // Cleanup removes temporary resources, returning the operations it cleared and
@@ -211,7 +216,7 @@ func (d *Detector) Cleanup(ops []Operation) (cleaned, failed []Operation, err er
 func Discardable(ops []Operation) []Operation {
 	var out []Operation
 	for _, op := range ops {
-		if op.SoleCopy {
+		if op.SoleCopy || op.unknownTarget {
 			continue
 		}
 		out = append(out, op)

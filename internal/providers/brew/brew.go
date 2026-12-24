@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/hxmbl/starpoint/internal/exec"
 	"github.com/hxmbl/starpoint/internal/model"
@@ -27,7 +28,8 @@ const ChannelCask = "cask"
 
 // Provider implements provider.Provider for Homebrew.
 type Provider struct {
-	runner exec.Runner
+	activity atomic.Pointer[string]
+	runner   exec.Runner
 	// prefix is the Homebrew installation prefix, used to locate executables.
 	prefix string
 	// prefixKnown records whether prefix has been resolved yet.
@@ -95,9 +97,8 @@ func (p *Provider) Discover(ctx context.Context) ([]model.Installation, error) {
 			return nil, shell.Failure(p.Name(), "list", "could not enumerate Homebrew packages", err)
 		}
 		if res.Failed() {
-			// A missing subcommand on an unusual install should not fail the
-			// whole enumeration.
-			continue
+			// A failed type query cannot establish that the type is absent.
+			return nil, classify(p.Name(), "list "+args[2], res)
 		}
 		channel := ""
 		if strings.Contains(strings.Join(args, " "), "--cask") {
@@ -113,8 +114,8 @@ func (p *Provider) Discover(ctx context.Context) ([]model.Installation, error) {
 				Version:  fields[len(fields)-1],
 				Provider: p.Name(),
 				Scope:    model.ScopeUser,
+				Channel:  channel,
 			})
-			_ = channel
 		}
 	}
 	return out, nil
@@ -230,7 +231,7 @@ func (p *Provider) Update(ctx context.Context, pkg model.Package) (*model.Instal
 		args = append(args, "--cask")
 	}
 	args = append(args, pkg.Name)
-	res, err := p.runner.Run(ctx, "brew", args...)
+	res, err := p.runUpgrade(ctx, args)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "upgrade", "could not run brew upgrade", err)
 	}

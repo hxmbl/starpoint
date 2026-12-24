@@ -524,6 +524,26 @@ type LoadOptions struct {
 	DiscoverProjects bool
 }
 
+// ProjectPaths lists possible project configuration paths, nearest first.
+// Include missing files: the first write to one could have been interrupted.
+func ProjectPaths(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	var paths []string
+	for {
+		paths = append(paths, filepath.Join(dir, ProjectFileName))
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return paths
+		}
+		dir = parent
+	}
+}
+
 // Load reads the global configuration and, when asked, any project-local
 // configurations that apply to Dir.
 func Load(opts LoadOptions) (*Document, error) {
@@ -547,27 +567,21 @@ func Load(opts LoadOptions) (*Document, error) {
 		return doc, nil
 	}
 	seen := map[string]bool{globalPath: true}
-	dir := opts.Dir
 	var projects []File
 	var projectWarnings []string
-	for {
-		candidate := filepath.Join(dir, ProjectFileName)
-		if !seen[candidate] {
-			seen[candidate] = true
-			pf, warns, err := LoadFile(candidate, true)
-			if err != nil {
-				return nil, err
-			}
-			projectWarnings = append(projectWarnings, warns...)
-			if pf.Exists || len(pf.Raw.Packages) > 0 {
-				projects = append(projects, pf)
-			}
+	for _, candidate := range ProjectPaths(opts.Dir) {
+		if seen[candidate] {
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
+		seen[candidate] = true
+		pf, warns, err := LoadFile(candidate, true)
+		if err != nil {
+			return nil, err
 		}
-		dir = parent
+		projectWarnings = append(projectWarnings, warns...)
+		if pf.Exists || len(pf.Raw.Packages) > 0 {
+			projects = append(projects, pf)
+		}
 	}
 	// Discovery walked up from Dir, so the innermost project came first.
 	// Document.Projects is outermost first, and the merges give later entries

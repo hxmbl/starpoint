@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -63,6 +65,19 @@ const killGrace = 2 * time.Second
 // Run executes the command. An error is returned only when the process could not
 // be started at all, or the context was cancelled.
 func (r RealRunner) Run(ctx context.Context, name string, args ...string) (Result, error) {
+	return r.RunWithLines(ctx, nil, name, args...)
+}
+
+// LineRunner optionally observes newline-terminated output as a command runs.
+// The callback is serialized across streams (without an ordering guarantee)
+// and must return promptly. Observation does not change captured diagnostics
+// or how the command is cancelled.
+type LineRunner interface {
+	RunWithLines(ctx context.Context, observe func(string), name string, args ...string) (Result, error)
+}
+
+// RunWithLines runs the command and optionally observes complete output lines.
+func (r RealRunner) RunWithLines(ctx context.Context, observe func(string), name string, args ...string) (Result, error) {
 	cmd, err := Command(ctx, r.As, name, args...)
 	if err != nil {
 		if IsDropError(err) {
@@ -85,6 +100,16 @@ func (r RealRunner) Run(ctx context.Context, name string, args ...string) (Resul
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if observe != nil {
+		var mu sync.Mutex
+		visit := func(line string) {
+			mu.Lock()
+			defer mu.Unlock()
+			observe(line)
+		}
+		cmd.Stdout = io.MultiWriter(&stdout, &lineObserver{visit: visit})
+		cmd.Stderr = io.MultiWriter(&stderr, &lineObserver{visit: visit})
+	}
 	err = cmd.Run()
 	res := Result{
 		Stdout:   stdout.String(),
@@ -160,11 +185,24 @@ type Chooser struct {
 	Choose func(ctx context.Context) Runner
 }
 
-var _ Runner = Chooser{}
+var (
+	_ Runner     = Chooser{}
+	_ LineRunner = Chooser{}
+)
 
 // Run implements Runner.
 func (c Chooser) Run(ctx context.Context, name string, args ...string) (Result, error) {
 	return c.Choose(ctx).Run(ctx, name, args...)
+}
+
+// RunWithLines preserves the selected identity and observes output when the
+// selected runner supports it.
+func (c Chooser) RunWithLines(ctx context.Context, observe func(string), name string, args ...string) (Result, error) {
+	runner := c.Choose(ctx)
+	if streaming, ok := runner.(LineRunner); ok {
+		return streaming.RunWithLines(ctx, observe, name, args...)
+	}
+	return runner.Run(ctx, name, args...)
 }
 
 // LookPath implements Runner.

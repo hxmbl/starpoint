@@ -36,7 +36,6 @@ import (
 	"github.com/hxmbl/starpoint/internal/recovery"
 	"github.com/hxmbl/starpoint/internal/report"
 	"github.com/hxmbl/starpoint/internal/resolve"
-	"github.com/hxmbl/starpoint/internal/retention"
 	"github.com/hxmbl/starpoint/internal/tracking"
 )
 
@@ -373,8 +372,11 @@ func (e *Env) acquireMutationLock(path, operation string, allowUnsafeRecovery ..
 	if err != nil {
 		return nil, err
 	}
-	detector := recovery.ForConfig(path)
-	ops, err := detector.Detect()
+	workDir := e.WorkDir
+	if operation == "init" {
+		workDir = "" // init only writes the global configuration.
+	}
+	ops, err := inspectInterrupted(path, workDir)
 	if err != nil {
 		_ = l.Release()
 		return nil, fmt.Errorf("checking for interrupted operations: %w", err)
@@ -391,7 +393,7 @@ func (e *Env) acquireMutationLock(path, operation string, allowUnsafeRecovery ..
 		// Sole copies are excluded: a file that is the only copy of a user's
 		// configuration is never cleaned up automatically.
 		if safe := recovery.Discardable(recovery.Recoverable(ops)); len(safe) > 0 {
-			if _, _, err := detector.Cleanup(safe); err != nil {
+			if _, _, err := recovery.ForConfig(path).Cleanup(safe); err != nil {
 				_ = l.Release()
 				return nil, fmt.Errorf("recovering interrupted operations: %w", err)
 			}
@@ -584,7 +586,11 @@ func (e *Env) begin(command string, args []string) {
 	if canonical == "" || writesNothing(canonical) {
 		return
 	}
-	e.applyRetention()
+	// An explicit prune reports its own pass. Pruning before dispatch would
+	// remove entries before logging prune could count them.
+	if canonical != "logging" || len(args) != 1 || args[0] != "prune" {
+		e.applyRetention()
+	}
 	entry := auditlog.Entry{
 		Event:     auditlog.EventCommandStart,
 		Command:   canonical,
@@ -649,21 +655,8 @@ func errorDetail(err error) string {
 // malformed file as "use the default" rather than as a failure: retention must
 // never be the reason a command cannot run.
 func (e *Env) applyRetention() {
-	days := retention.DefaultDays
-	if path, err := e.globalPath(); err == nil {
-		if doc, err := config.Load(config.LoadOptions{GlobalPath: path}); err == nil {
-			days = doc.Global.Raw.Settings.Retention()
-		}
-	}
-	dir := e.stateDir()
-	hist, _ := history.New(history.PathIn(dir))
-	tracker, _ := tracking.New(tracking.PathIn(dir))
-	rep := retention.Apply(retention.Options{
-		Days:    days,
-		Audit:   e.auditLog(),
-		History: hist,
-		Runs:    tracker,
-	})
+	days, _ := e.retentionWindow()
+	rep := e.runRetention(days)
 	if rep.Removed() {
 		e.audit(auditlog.Entry{
 			Event:   auditlog.EventRetention,
@@ -1433,18 +1426,15 @@ func cmdDoctor(ctx context.Context, env *Env, w *report.Writer, args []string) e
 	for _, file := range doc.Projects {
 		rep.Config.Files = append(rep.Config.Files, file.Path)
 	}
-	if detector := recovery.ForConfig(globalPath); detector != nil {
-		ops, detectErr := detector.Detect()
-		if detectErr != nil {
-			rep.Problems = append(rep.Problems, model.Warning{Severity: model.SeverityWarn, Message: "could not inspect interrupted operations: " + detectErr.Error()})
-		} else {
-			for _, op := range ops {
-				severity, advice := model.SeverityInfo, "run a normal Starpoint operation to clean it up"
-				if !op.Recoverable {
-					severity, advice = model.SeverityWarn, "preserve this file and inspect it before manual recovery"
-				}
-				rep.Problems = append(rep.Problems, model.Warning{Severity: severity, Message: fmt.Sprintf("interrupted %s at %s: %s; %s", op.Type, op.Path, op.Reason, advice)})
+	if ops, detectErr := inspectInterrupted(globalPath, env.WorkDir); detectErr != nil {
+		rep.Problems = append(rep.Problems, model.Warning{Severity: model.SeverityWarn, Message: "could not inspect interrupted operations: " + detectErr.Error()})
+	} else {
+		for _, op := range ops {
+			severity, advice := model.SeverityInfo, "run a normal Starpoint operation to clean it up"
+			if !op.Recoverable {
+				severity, advice = model.SeverityWarn, "preserve this file and inspect it before manual recovery"
 			}
+			rep.Problems = append(rep.Problems, model.Warning{Severity: severity, Message: fmt.Sprintf("interrupted %s at %s: %s; %s", op.Type, op.Path, op.Reason, advice)})
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
@@ -2921,14 +2911,11 @@ func (e *Env) setup(ctx context.Context, allowed []string) (*config.Document, *e
 	if err != nil {
 		return nil, nil, engine.Options{}, nil, err
 	}
-	if detector := recovery.ForConfig(path); detector != nil {
-		ops, detectErr := detector.Detect()
-		if detectErr != nil {
-			e.warn("could not inspect interrupted operations: " + detectErr.Error())
-		} else {
-			for _, op := range ops {
-				e.warn(fmt.Sprintf("interrupted %s at %s: %s", op.Type, op.Path, op.Reason))
-			}
+	if ops, detectErr := inspectInterrupted(path, e.WorkDir); detectErr != nil {
+		e.warn("could not inspect interrupted operations: " + detectErr.Error())
+	} else {
+		for _, op := range ops {
+			e.warn(fmt.Sprintf("interrupted %s at %s: %s", op.Type, op.Path, op.Reason))
 		}
 	}
 	opts := engine.Options{
@@ -3140,8 +3127,7 @@ func cmdRecover(env *Env, w *report.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
-	detector := recovery.ForConfig(path)
-	ops, err := detector.Detect()
+	ops, err := inspectInterrupted(path, env.WorkDir)
 	if err != nil {
 		return fmt.Errorf("checking for interrupted operations: %w", err)
 	}
@@ -3184,17 +3170,17 @@ func cmdRecover(env *Env, w *report.Writer, args []string) error {
 	}
 
 	if len(discardable) == 0 {
-		// Everything found is irreplaceable. Reporting success here would be a lie.
+		// Nothing here can be discarded safely.
 		if w.JSON() {
 			return w.Render(map[string]any{
 				"operation":   "recover",
 				"cleaned":     []recovery.Operation{},
 				"sole_copies": soleCopies,
-				"remaining":   soleCopies,
+				"remaining":   ops,
 			})
 		}
 		fmt.Fprintln(env.Stdout, "Nothing was discarded.")
-		reportSoleCopies(env, soleCopies)
+		reportPreserved(env, ops)
 		return nil
 	}
 
@@ -3227,22 +3213,44 @@ func cmdRecover(env *Env, w *report.Writer, args []string) error {
 	}
 	defer func() { _ = l.Release() }()
 
-	// Cleanup refuses anything it cannot prove safe, which is the right default
-	// but the wrong answer for files whose real config is present: --discard is
-	// the user making that judgement, in the command they were pointed at for
-	// exactly this purpose. Sole copies are excluded above and never reach here.
-	authorized := make([]recovery.Operation, len(discardable))
-	copy(authorized, discardable)
-	for i := range authorized {
-		authorized[i].Recoverable = true
+	// A writer may have committed a change while the confirmation was open.
+	// Discard only the exact candidates reviewed, still safe under the lock.
+	locked, err := inspectInterrupted(path, env.WorkDir)
+	if err != nil {
+		return err
 	}
-	cleaned, failed, cleanErr := detector.Cleanup(authorized)
+	current := map[string]recovery.Operation{}
+	for _, op := range recovery.Discardable(locked) {
+		current[op.Path] = op
+	}
+	for i, op := range discardable {
+		if now, ok := current[op.Path]; !ok || now != op {
+			return fmt.Errorf("interrupted operation changed at %s; run 'str recover' again; nothing was discarded", op.Path)
+		}
+		discardable[i].Recoverable = true
+	}
+	cleaned, failed, cleanErr := recovery.ForConfig(path).Cleanup(discardable)
+	removed := map[string]bool{}
+	for _, op := range cleaned {
+		removed[op.Path] = true
+	}
+	failedByPath := map[string]recovery.Operation{}
+	for _, op := range failed {
+		failedByPath[op.Path] = op
+	}
+	var preserved []recovery.Operation
+	for _, op := range locked {
+		if !removed[op.Path] && failedByPath[op.Path].Path == "" {
+			preserved = append(preserved, op)
+		}
+	}
+	soleCopies = recovery.SoleCopies(preserved)
 
 	if w.JSON() {
 		out := map[string]any{
 			"operation":   "recover",
 			"cleaned":     cleaned,
-			"remaining":   failed,
+			"remaining":   append(failed, preserved...),
 			"sole_copies": soleCopies,
 		}
 		if err := w.Render(out); err != nil {
@@ -3264,7 +3272,7 @@ func cmdRecover(env *Env, w *report.Writer, args []string) error {
 			fmt.Fprintf(env.Stdout, "  %s: %s\n", op.Path, op.Reason)
 		}
 	}
-	reportSoleCopies(env, soleCopies)
+	reportPreserved(env, preserved)
 	return cleanErr
 }
 

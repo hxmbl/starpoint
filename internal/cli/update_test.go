@@ -202,3 +202,38 @@ func TestUpdateDisplaysProgressWhileItRuns(t *testing.T) {
 		t.Errorf("the provider summary should be shown:\n%s", out)
 	}
 }
+
+func TestUpdateDisplaySeparatesChangedUnchangedAndFailed(t *testing.T) {
+	h := newHarness(t, `schema = 1
+[[package]]
+name = "current"
+provider = "brew"
+[[package]]
+name = "changed"
+provider = "brew"
+[[package]]
+name = "failed"
+provider = "uv"
+`)
+	h.brew.With(model.Installation{Name: "current", Version: "1.0"})
+	h.brew.With(model.Installation{Name: "changed", Version: "1.0"})
+	h.brew.Latest = map[string]string{"current": "1.0", "changed": "2.0"}
+	h.uv.With(model.Installation{Name: "failed", Version: "1.0"})
+	h.uv.UpdateError = errors.New("offline")
+	code, out, errOut := h.run("update", "--yes")
+	if code == 0 || !strings.Contains(errOut, "offline") {
+		t.Fatalf("failed update must affect exit status: code=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{"[brew] Completed:\n  changed", "[brew] Unchanged:\n  current", "[uv] Failed:\n  failed", "current is already current"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "Completed:\n  current") || strings.Contains(out, "updated current") {
+		t.Errorf("a no-op is not an update: %s", out)
+	}
+	_, out, _ = h.run("update", "--yes", "--json")
+	if !json.Valid([]byte(out)) || strings.Contains(out, "[brew] Unchanged:") {
+		t.Errorf("stdout must remain a single JSON result: %s", out)
+	}
+}

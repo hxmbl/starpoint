@@ -52,9 +52,10 @@ type updateDisplay struct {
 // finishedProvider is a provider that is no longer active: the block shows
 // its completed and failed packages once another provider is running.
 type finishedProvider struct {
-	name   string
-	pkgs   []string
-	failed []string
+	name      string
+	pkgs      []string
+	failed    []string
+	unchanged []string
 }
 
 // currentState is the provider the engine is updating right now.
@@ -68,7 +69,8 @@ type currentState struct {
 	// pkgs are the packages the engine has finished with under this provider.
 	pkgs []string
 	// failed are the packages whose update call returned an error.
-	failed []string
+	failed    []string
+	unchanged []string
 }
 
 // newUpdateDisplay builds the display. total is the number of updates the
@@ -99,10 +101,10 @@ func (d *updateDisplay) ProviderStart(pr provider.Provider, pkg string) {
 
 // PackageDone records the engine finishing a package's update call. Failed
 // updates count toward progress but are not listed as completed.
-func (d *updateDisplay) PackageDone(pr provider.Provider, pkg string, err error) {
+func (d *updateDisplay) PackageDone(pr provider.Provider, pkg string, unchanged bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.packageDoneLocked(pr, pkg, err)
+	d.packageDoneLocked(pr, pkg, unchanged, err)
 	d.renderLocked()
 }
 
@@ -112,7 +114,7 @@ func (d *updateDisplay) onEvent(pr engine.Progress) {
 	case engine.ProgressProviderStart:
 		d.ProviderStart(pr.Provider, pr.Package)
 	case engine.ProgressPackageDone:
-		d.PackageDone(pr.Provider, pr.Package, pr.Err)
+		d.PackageDone(pr.Provider, pr.Package, pr.Unchanged, pr.Err)
 	}
 }
 
@@ -124,7 +126,7 @@ func (d *updateDisplay) providerStartLocked(pr provider.Provider, pkg string) {
 		if !d.terminal {
 			d.printSummaryLocked(d.current)
 		}
-		d.finished = append(d.finished, finishedProvider{name: d.current.provider.Name(), pkgs: d.current.pkgs, failed: d.current.failed})
+		d.finished = append(d.finished, finishedProvider{name: d.current.provider.Name(), pkgs: d.current.pkgs, failed: d.current.failed, unchanged: d.current.unchanged})
 		d.current = nil
 	}
 	if d.current == nil {
@@ -137,7 +139,7 @@ func (d *updateDisplay) providerStartLocked(pr provider.Provider, pkg string) {
 }
 
 // packageDoneLocked is PackageDone without the render.
-func (d *updateDisplay) packageDoneLocked(pr provider.Provider, pkg string, err error) {
+func (d *updateDisplay) packageDoneLocked(pr provider.Provider, pkg string, unchanged bool, err error) {
 	d.done++
 	if d.current == nil || d.current.provider.Name() != pr.Name() {
 		return
@@ -145,6 +147,12 @@ func (d *updateDisplay) packageDoneLocked(pr provider.Provider, pkg string, err 
 	if err != nil {
 		if !slices.Contains(d.current.failed, pkg) {
 			d.current.failed = append(d.current.failed, pkg)
+		}
+		return
+	}
+	if unchanged {
+		if !slices.Contains(d.current.unchanged, pkg) {
+			d.current.unchanged = append(d.current.unchanged, pkg)
 		}
 		return
 	}
@@ -181,13 +189,19 @@ func (d *updateDisplay) Finalize() {
 // way the non-terminal display records a provider when it stops being the
 // current one.
 func (d *updateDisplay) printSummaryLocked(c *currentState) {
-	if c == nil || (len(c.pkgs) == 0 && len(c.failed) == 0) {
+	if c == nil || (len(c.pkgs) == 0 && len(c.failed) == 0 && len(c.unchanged) == 0) {
 		return
 	}
 	name := c.provider.Name()
 	if len(c.pkgs) > 0 {
 		fmt.Fprintf(d.w, "[%s] Completed:\n", name)
 		for _, p := range c.pkgs {
+			fmt.Fprintf(d.w, "  %s\n", p)
+		}
+	}
+	if len(c.unchanged) > 0 {
+		fmt.Fprintf(d.w, "[%s] Unchanged:\n", name)
+		for _, p := range c.unchanged {
 			fmt.Fprintf(d.w, "  %s\n", p)
 		}
 	}
@@ -226,9 +240,7 @@ func (d *updateDisplay) pollOnceLocked() {
 		return
 	}
 	if ar, ok := d.current.provider.(provider.ActivityReporter); ok {
-		if act := ar.CurrentActivity(); act != "" {
-			d.current.activity = act
-		}
+		d.current.activity = ar.CurrentActivity()
 	}
 	if d.terminal {
 		d.renderLocked()
@@ -300,12 +312,16 @@ func (d *updateDisplay) blockLines() []string {
 	var lines []string
 	lines = append(lines, d.p.Bold("Updating packages across providers..."), "")
 	for _, f := range d.finished {
-		if len(f.pkgs) == 0 && len(f.failed) == 0 {
+		if len(f.pkgs) == 0 && len(f.failed) == 0 && len(f.unchanged) == 0 {
 			continue
 		}
 		if len(f.pkgs) > 0 {
 			lines = append(lines, fmt.Sprintf("[%s] Completed:", f.name))
 			lines = append(lines, indentedPkgs(f.pkgs)...)
+		}
+		if len(f.unchanged) > 0 {
+			lines = append(lines, fmt.Sprintf("[%s] Unchanged:", f.name))
+			lines = append(lines, indentedPkgs(f.unchanged)...)
 		}
 		if len(f.failed) > 0 {
 			lines = append(lines, fmt.Sprintf("[%s] Failed:", f.name))
@@ -320,6 +336,11 @@ func (d *updateDisplay) blockLines() []string {
 			lines = append(lines, indentedPkgs(d.current.pkgs)...)
 			lines = append(lines, "")
 		}
+		if len(d.current.unchanged) > 0 {
+			lines = append(lines, fmt.Sprintf("[%s] Unchanged:", name))
+			lines = append(lines, indentedPkgs(d.current.unchanged)...)
+			lines = append(lines, "")
+		}
 		if len(d.current.failed) > 0 {
 			lines = append(lines, fmt.Sprintf("[%s] Failed:", name))
 			lines = append(lines, indentedPkgs(d.current.failed)...)
@@ -329,7 +350,7 @@ func (d *updateDisplay) blockLines() []string {
 		if !d.finalized {
 			switch {
 			case d.current.activity != "":
-				lines = append(lines, fmt.Sprintf("[%s] Currently: %s", name, d.current.activity))
+				lines = append(lines, fmt.Sprintf("[%s] Currently: %s (%s)", name, d.current.activity, d.current.pkg))
 			case d.current.pkg != "":
 				lines = append(lines, fmt.Sprintf("[%s] Currently: %s", name, d.current.pkg))
 			default:
@@ -338,28 +359,29 @@ func (d *updateDisplay) blockLines() []string {
 			lines = append(lines, "")
 		}
 	}
-	updated, failed := d.counts()
+	updated, unchanged, failed := d.counts()
 	lines = append(lines, d.p.Dim("Time elapsed: "+elapsedString(time.Since(d.start))))
 	lines = append(lines, d.p.Dim("Progress: "+progressStatus(d.done, d.total, failed)))
 	if d.finalized {
-		lines = append(lines, d.p.Dim(fmt.Sprintf("Result: %d updated, %d failed", updated, failed)))
+		lines = append(lines, d.p.Dim(fmt.Sprintf("Result: %d updated, %d unchanged, %d failed", updated, unchanged, failed)))
 	}
 	return lines
 }
 
-// counts reports how many packages were updated and how many failed, across
-// both finished and current providers. A package appears in exactly one of
-// those lists, so the totals match the per-provider summaries on screen.
-func (d *updateDisplay) counts() (updated, failed int) {
+// counts reports package outcomes across finished and current providers. Each
+// package appears in one list, so the totals match the per-provider summaries.
+func (d *updateDisplay) counts() (updated, unchanged, failed int) {
 	for _, f := range d.finished {
 		updated += len(f.pkgs)
+		unchanged += len(f.unchanged)
 		failed += len(f.failed)
 	}
 	if d.current != nil {
 		updated += len(d.current.pkgs)
+		unchanged += len(d.current.unchanged)
 		failed += len(d.current.failed)
 	}
-	return updated, failed
+	return updated, unchanged, failed
 }
 
 func indentedPkgs(pkgs []string) []string {
