@@ -238,7 +238,7 @@ func (e *Env) adoptOne(ctx context.Context, eng *engine.Engine, doc *config.Docu
 					break
 				}
 			}
-			if !(pkg.Provider == owner && previousChannel == "" && formula) {
+			if pkg.Provider != owner || previousChannel != "" || !formula {
 				return pkg, nil, err
 			}
 			channel = ""
