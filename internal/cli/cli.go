@@ -83,6 +83,8 @@ type Env struct {
 	// location under ~/.starpoint/logs. Tests point it at a temporary directory
 	// so they can assert on what a command logged.
 	AuditLog *auditlog.Log
+	// executable defaults to os.Executable; tests can supply a fixture path.
+	executable func() (string, error)
 	// newEngine is overridden in tests to inject a tracker
 	newEngineFn func() *engine.Engine
 	// Verbose lists every effect of an action in human output, not only the
@@ -1434,8 +1436,8 @@ func cmdDoctor(ctx context.Context, env *Env, w *report.Writer, args []string) e
 	}
 	if exe, err := os.Executable(); err == nil {
 		rep.Starpoint.Path = exe
-		// Report who installed Starpoint, so `doctor` can point at the right
-		// provider for `str update --self`.
+		// Report a PATH-based hint. Self-update verifies the executable
+		// and provider independently before using either.
 		if found := env.loc().Locate(filepath.Base(exe)); found.Installation != nil {
 			rep.Starpoint.Provider = found.Installation.Provider
 		}
@@ -2687,6 +2689,14 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 	opts.DryRun = dryRun
 	opts.NoConfirm = noConfirm || doc.Settings().NoConfirm
 
+	var selfPlan *selfUpdatePlan
+	if self {
+		selfPlan, err = env.planSelfUpdate(ctx)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Updating changes the machine without being asked about a specific package,
 	// so the set of packages it would touch is shown first. A plan with nothing in
 	// it is not worth a question.
@@ -2741,14 +2751,16 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 			warnings: a.Warnings,
 		})
 	}
-	if self {
+	actions := changeActions(model.ActionUpdate, previewRes.Applied)
+	if selfPlan != nil {
+		action := selfPlan.action()
 		preview = append(preview, change{
-			verb:   "Update",
-			target: "Starpoint itself",
-			detail: "reinstalls the running version of Starpoint",
+			verb: "Update", target: "Starpoint itself", via: selfPlan.provider,
+			detail: selfPlan.detail(), effects: action.Effects,
 		})
+		actions = append(actions, action)
 	}
-	if err := env.guardDestructive("update", opts, changeActions(model.ActionUpdate, previewRes.Applied)); err != nil {
+	if err := env.guardDestructive("update", opts, actions); err != nil {
 		return err
 	}
 	if err := env.confirmChanges(preview, opts); err != nil {
@@ -2756,6 +2768,15 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 	}
 	if env.declined() {
 		return nil
+	}
+
+	if selfPlan != nil && !dryRun {
+		if err := env.verifySelfUpdate(ctx, selfPlan); err != nil {
+			return err
+		}
+		if opts.NoConfirm {
+			fmt.Fprintf(env.promptOut(), "Updating Starpoint itself via %s: %s\n", selfPlan.provider, selfPlan.detail())
+		}
 	}
 
 	// Live progress while the update runs: the engine emits progress events
@@ -2773,12 +2794,24 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 	if disp != nil {
 		disp.Finalize()
 	}
-	if self {
-		selfRes, err := updateSelf(ctx, env, opts)
-		if err != nil {
-			return err
+	if selfPlan != nil {
+		action := selfPlan.action()
+		if !dryRun {
+			action.Effects = nil // do not report a replacement we did not observe
+			selfErr := env.verifySelfUpdate(ctx, selfPlan)
+			if selfErr == nil {
+				selfErr = selfPlan.operation.Apply(ctx)
+			}
+			if selfErr != nil {
+				action.Outcome = model.OutcomeFailed
+				action.Error = selfErr.Error()
+				updateErr = errors.Join(updateErr, fmt.Errorf("Starpoint self-update: %w", selfErr))
+			} else {
+				action.Outcome = model.OutcomeApplied
+				action.Note = "Starpoint itself: provider command completed for " + selfPlan.path
+			}
 		}
-		res.Applied = append(res.Applied, selfRes...)
+		res.Applied = append(res.Applied, action)
 	}
 	env.auditActions("update", dryRun, res)
 	if warn := env.elevationWarning(); warn != nil && !w.JSON() {
@@ -2799,13 +2832,15 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 		fmt.Fprintf(env.Stdout, "%s\n", env.palOut.Yellow(fmt.Sprintf("!!! There is a new version available for %s (%s), but config says %s; %s",
 			c.Package, c.Available, c.Pinned, outcome)))
 	}
-	for _, a := range res.Applied {
+	for i, a := range res.Applied {
 		verb := "updated"
 		switch {
 		case dryRun:
 			verb = "would update"
 		case a.Outcome == model.OutcomeFailed:
 			verb = "failed to update"
+		case selfPlan != nil && i == len(res.Applied)-1:
+			verb = "ran the self-update for"
 		}
 		line := strings.TrimSpace(actionLine(verb, a))
 		switch {
@@ -2842,54 +2877,6 @@ func actionLine(verb string, a model.PlannedAction) string {
 		line += " (" + a.Note + ")"
 	}
 	return line
-}
-
-// updateSelf asks the provider that installed Starpoint to upgrade it.
-//
-// This is the one place Starpoint manages itself, and it does so through the
-// same provider machinery as everything else rather than a bespoke downloader.
-func updateSelf(ctx context.Context, env *Env, opts engine.Options) ([]model.PlannedAction, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := filepath.EvalSymlinks(exe)
-	if err != nil {
-		resolved = exe
-	}
-	found := env.loc().Locate(filepath.Base(resolved))
-	if found.Installation == nil || found.Installation.Provider == "" {
-		return nil, fmt.Errorf("could not determine which provider installed Starpoint (%s); update it manually", resolved)
-	}
-	reg := env.registry()
-	p, ok := reg.Get(found.Installation.Provider)
-	if !ok {
-		return nil, fmt.Errorf("this copy of Starpoint was installed by %q, which this build cannot update", found.Installation.Provider)
-	}
-	if !p.Capabilities().Update {
-		return nil, fmt.Errorf("provider %q cannot update software; update Starpoint manually", p.Name())
-	}
-	pkg := model.Package{Name: found.Installation.Name}
-	if opts.DryRun {
-		return []model.PlannedAction{{
-			Action: model.ActionUpdate,
-			State:  model.State{Package: pkg, Res: model.Resolution{Provider: p.Name()}},
-			Note:   "would update Starpoint through " + p.Name(),
-		}}, nil
-	}
-	inst, err := p.Update(ctx, pkg)
-	if err != nil {
-		return nil, err
-	}
-	note := "updated through " + p.Name()
-	if inst != nil && inst.Version != "" {
-		note = "updated to " + inst.Version + " through " + p.Name()
-	}
-	return []model.PlannedAction{{
-		Action: model.ActionUpdate,
-		State:  model.State{Package: pkg, Res: model.Resolution{Provider: p.Name()}},
-		Note:   note,
-	}}, nil
 }
 
 // setup loads configuration and builds the shared engine options.

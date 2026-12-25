@@ -937,19 +937,6 @@ provider = "brew"
 	}
 }
 
-func TestUpdateSelfCannotDetermineProvider(t *testing.T) {
-	h := newHarness(t, "schema = 1\n")
-	// The test binary is not owned by any fake provider, so self-update must say
-	// so rather than guessing.
-	code, _, errOut := h.run("update", "--self")
-	if code == 0 {
-		t.Skip("the test binary happened to be attributable; nothing to assert")
-	}
-	if !strings.Contains(errOut, "provider") {
-		t.Errorf("the failure should explain the ownership problem, got: %s", errOut)
-	}
-}
-
 func TestDoctorReportsEverythingItShould(t *testing.T) {
 	h := newHarness(t, "schema = 1\n\n[[package]]\nname = \"ripgrep\"\nprovider = \"brew\"\n")
 	out := h.mustRun("doctor")

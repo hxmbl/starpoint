@@ -84,6 +84,18 @@ anything: call `str` instead, in scripts too.
   `--json` output and its `schema_version` are the same, and the project,
   module and repository keep the name Starpoint.
 
+### Updating Starpoint itself
+
+`str update` updates managed software. Add `--self` to also update the copy of
+Starpoint you are running. Start with `str update --self --dry-run` to see the
+resolved executable path, its verified provider, and the exact update command.
+
+Self-update supports the active Homebrew `hxmbl/tap/starpoint` keg and a
+versioned Go installation in the current Go install directory. If Starpoint
+cannot verify a unique owner, it stops before updating anything. Run the
+intended copy with its matching package-manager environment, or update it
+manually. An unattended self-update also requires `--allow-destructive`.
+
 ## Configuration
 
 `~/.starpoint.toml` is the source of truth. Starpoint writes to it as part of

@@ -369,7 +369,7 @@ without a terminal) the pin is kept.
 Aliases: upgrade
 
 Options:
-  --self               Also update Starpoint itself, through its provider
+  --self               Also update the running Starpoint, if its provider is verified
   --dry-run, -n        Show what would be updated; change nothing
   --no-confirm, -y     Do not ask first (pins are kept)
   --allow-destructive  Let an unattended run delete or replace things
