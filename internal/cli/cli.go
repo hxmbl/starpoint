@@ -39,7 +39,7 @@ import (
 )
 
 // Version is the build version, overridable at link time.
-var Version = "1.0.0"
+var Version = "1.1.0"
 
 // ErrUsage signals that usage should be printed.
 var ErrUsage = errors.New("usage")
