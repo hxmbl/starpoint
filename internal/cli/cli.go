@@ -27,7 +27,6 @@ import (
 	"github.com/hxmbl/starpoint/internal/exec"
 	"github.com/hxmbl/starpoint/internal/history"
 	"github.com/hxmbl/starpoint/internal/locator"
-	"github.com/hxmbl/starpoint/internal/lock"
 	"github.com/hxmbl/starpoint/internal/model"
 	"github.com/hxmbl/starpoint/internal/project"
 	"github.com/hxmbl/starpoint/internal/provider"
@@ -364,25 +363,21 @@ func (e *Env) globalPath() (string, error) {
 }
 
 func (e *Env) acquireMutationLock(path, operation string, allowUnsafeRecovery ...bool) (func(), error) {
-	m, err := lock.New(filepath.Join(filepath.Dir(path), ".starpoint", "locks"))
-	if err != nil {
-		return nil, err
-	}
-	l, err := m.AcquirePath(path, operation)
-	if err != nil {
-		return nil, err
-	}
 	workDir := e.WorkDir
 	if operation == "init" {
 		workDir = "" // init only writes the global configuration.
 	}
+	release, err := acquireConfigScopeLocks(path, workDir, operation)
+	if err != nil {
+		return nil, err
+	}
 	ops, err := inspectInterrupted(path, workDir)
 	if err != nil {
-		_ = l.Release()
+		release()
 		return nil, fmt.Errorf("checking for interrupted operations: %w", err)
 	}
 	if unsafe := recovery.Unrecoverable(ops); len(unsafe) > 0 && (len(allowUnsafeRecovery) == 0 || !allowUnsafeRecovery[0]) {
-		_ = l.Release()
+		release()
 		var details []string
 		for _, op := range unsafe {
 			details = append(details, fmt.Sprintf("%s: %s", op.Path, op.Reason))
@@ -394,12 +389,12 @@ func (e *Env) acquireMutationLock(path, operation string, allowUnsafeRecovery ..
 		// configuration is never cleaned up automatically.
 		if safe := recovery.Discardable(recovery.Recoverable(ops)); len(safe) > 0 {
 			if _, _, err := recovery.ForConfig(path).Cleanup(safe); err != nil {
-				_ = l.Release()
+				release()
 				return nil, fmt.Errorf("recovering interrupted operations: %w", err)
 			}
 		}
 	}
-	return func() { _ = l.Release() }, nil
+	return release, nil
 }
 
 // Run dispatches a command and returns its exit code.
@@ -3202,16 +3197,12 @@ func cmdRecover(env *Env, w *report.Writer, args []string) error {
 		}
 	}
 
-	// Take the lock directly. acquireMutationLock would reject these very files.
-	m, err := lock.New(filepath.Join(filepath.Dir(path), ".starpoint", "locks"))
+	// Take the locks directly. acquireMutationLock would reject these very files.
+	release, err := acquireConfigScopeLocks(path, env.WorkDir, "recover")
 	if err != nil {
 		return err
 	}
-	l, err := m.AcquirePath(path, "recover")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = l.Release() }()
+	defer release()
 
 	// A writer may have committed a change while the confirmation was open.
 	// Discard only the exact candidates reviewed, still safe under the lock.

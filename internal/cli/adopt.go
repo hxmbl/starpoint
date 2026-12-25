@@ -229,7 +229,19 @@ func (e *Env) adoptOne(ctx context.Context, eng *engine.Engine, doc *config.Docu
 		}
 		channel, err := adoptionChannel(name, pkg.Channel, channels)
 		if err != nil {
-			return pkg, nil, err
+			// A recorded brew formula (empty channel) is intentional, even when
+			// a same-named cask also exists.
+			formula := false
+			for _, ch := range channels {
+				if ch == "" {
+					formula = true
+					break
+				}
+			}
+			if !(pkg.Provider == owner && previousChannel == "" && formula) {
+				return pkg, nil, err
+			}
+			channel = ""
 		}
 		pkg.Channel = channel
 	}
@@ -355,7 +367,9 @@ nextPackage:
 			owner = chosen
 		}
 		pkg := model.Package{Name: name, Provider: owner, Reason: "adopted: installed on request through " + owner}
+		previousProvider, previousChannel := "", ""
 		if entry, ok := doc.Package(name); ok {
+			previousProvider, previousChannel = entry.Provider, entry.Channel
 			entry.Provider, entry.Reason = pkg.Provider, pkg.Reason
 			pkg = entry
 		}
@@ -370,8 +384,21 @@ nextPackage:
 				}
 				channel, err := adoptionChannel(name, pkg.Channel, channels)
 				if err != nil {
-					skipped = append(skipped, adoptSkip{Package: name, Provider: owner, Reason: err.Error()})
-					continue nextPackage
+					// A recorded brew formula (empty channel) is intentional, even
+					// when a same-named cask also exists.
+					formula := false
+					for _, ch := range channels {
+						if ch == "" {
+							formula = true
+							break
+						}
+					}
+					if previousProvider == owner && previousChannel == "" && formula {
+						channel = ""
+					} else {
+						skipped = append(skipped, adoptSkip{Package: name, Provider: owner, Reason: err.Error()})
+						continue nextPackage
+					}
 				}
 				pkg.Channel = channel
 				break

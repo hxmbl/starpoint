@@ -762,7 +762,17 @@ func (e *Engine) Update(ctx context.Context, doc *config.Document, opts Options)
 			conflict, note, err := e.pinConflict(ctx, doc, p, pkg, resolution.Provider, opts)
 			switch {
 			case err != nil:
+				observed := obs.finish(ctx, model.EffectModify)
 				failures = append(failures, fmt.Sprintf("%s: %s", pkg.Name, err.Error()))
+				if len(observed) > 0 {
+					// A pin move that changed files but could not be verified or
+					// recorded is still a machine change and must not vanish.
+					res.Applied = append(res.Applied, finishEffects(failed(model.PlannedAction{
+						Action: model.ActionUpdate,
+						State:  state,
+						Note:   err.Error(),
+					}, err), observed))
+				}
 			case conflict == nil:
 				skip(model.WarnPinKept, pkg, resolution.Provider, note)
 			case conflict.Resolution == "pending" && opts.UpdatePinned[pkg.Name]:
@@ -842,8 +852,14 @@ func (e *Engine) Update(ctx context.Context, doc *config.Document, opts Options)
 		changedOnDisk := slices.ContainsFunc(observed, func(effect model.Effect) bool {
 			return effect.Evidence == model.EvidenceObserved
 		})
-		if err == nil && (after == nil || (!changedOnDisk && (before.Version == "" || after.Version == ""))) {
-			err = fmt.Errorf("%s finished the upgrade but could not verify its effect on the installed package", p.Name())
+		if err == nil {
+			// A versionless package (for example a Flatpak app with no exported
+			// command) can be updated successfully without a version string or an
+			// observed filesystem change; a non-nil installation is the proof.
+			versionless := before.Version == "" && after != nil && after.Version == ""
+			if after == nil || (!changedOnDisk && (before.Version == "" || after.Version == "") && !versionless) {
+				err = fmt.Errorf("%s finished the upgrade but could not verify its effect on the installed package", p.Name())
+			}
 		}
 		if err != nil {
 			done.Err = err

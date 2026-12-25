@@ -566,7 +566,11 @@ func Load(opts LoadOptions) (*Document, error) {
 	if !opts.DiscoverProjects || opts.Dir == "" {
 		return doc, nil
 	}
-	seen := map[string]bool{globalPath: true}
+	absGlobal := globalPath
+	if abs, err := filepath.Abs(globalPath); err == nil {
+		absGlobal = abs
+	}
+	seen := map[string]bool{absGlobal: true}
 	var projects []File
 	var projectWarnings []string
 	for _, candidate := range ProjectPaths(opts.Dir) {

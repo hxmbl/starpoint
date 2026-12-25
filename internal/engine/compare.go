@@ -329,10 +329,19 @@ func compareUnnamed(en CompareEntry, seen []InventoryItem) CompareEntry {
 		return en
 	case 1:
 		en.Resolved = owners[0].Provider
-		if en.Version != "" && owners[0].Version != en.Version {
+		version := owners[0].Version
+		if owners[0].Provider == brew.Name && en.Channel == brew.ChannelCask {
+			v, found := owners[0].channels[en.Channel]
+			if !found {
+				return cmpStatus(en, CompareDrift, CmpChannelDrift,
+					"Homebrew has a formula with this name, not the cask the manifest asks for; installing a second copy is not planned")
+			}
+			version = v
+		}
+		if en.Version != "" && version != en.Version {
 			en = cmpStatus(en, CompareDrift, CmpVersionDrift, fmt.Sprintf(
 				"the manifest pins %s and %s has %s here; changing it would replace the installed version, so it is not planned",
-				en.Version, owners[0].Provider, orUnknown(owners[0].Version)))
+				en.Version, owners[0].Provider, orUnknown(version)))
 			return en
 		}
 		en.Status = ComparePresent
