@@ -176,7 +176,7 @@ func (e *Engine) Capture(inv Inventory, doc *config.Document, opts CaptureOption
 		}
 		p, recorded := configured[[2]string{chosen.Provider, name}]
 		_, channelObserved := chosen.channels[p.Channel]
-		if len(chosen.channels) > 1 && !(recorded && p.Channel != "" && channelObserved) {
+		if len(chosen.channels) > 1 && (!recorded || p.Channel == "" || !channelObserved) {
 			out.Notes = append(out.Notes, CaptureNote{Provider: chosen.Provider, Name: name,
 				Code: CaptureAmbiguous, Candidates: []string{chosen.Provider},
 				Message: "the provider reports multiple channels with this name; declare the intended channel explicitly in the configuration"})
