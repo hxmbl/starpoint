@@ -272,7 +272,7 @@ func (e *Engine) compareOne(p model.Package, seen []InventoryItem, provs map[str
 			"%s has it here, not %s; installing it through %s would make a second copy, so it is not planned",
 			owner, p.Provider, p.Provider))
 		if len(others) == 1 && others[0].Provider != system.Name {
-			en.Commands = append(en.Commands, fmt.Sprintf("str adopt %s %s", shellWord(p.Name), others[0].Provider))
+			en.Commands = append(en.Commands, fmt.Sprintf("str adopt %s %s", ShellWord(p.Name), others[0].Provider))
 		}
 		en.Commands = append(en.Commands, installCommand(p)+" --allow-duplicate")
 		return en
@@ -325,7 +325,7 @@ func compareUnnamed(en CompareEntry, seen []InventoryItem) CompareEntry {
 			reason = "the manifest names no provider and only the operating system has it here; Starpoint will not guess whether that copy is the one meant"
 		}
 		en = cmpStatus(en, CompareUnknown, PortUnknownProvider, reason)
-		en.Commands = []string{fmt.Sprintf("str install %s <provider>", shellWord(en.Name))}
+		en.Commands = []string{fmt.Sprintf("str install %s <provider>", ShellWord(en.Name))}
 		return en
 	case 1:
 		en.Resolved = owners[0].Provider
@@ -367,15 +367,15 @@ func installCommand(p model.Package) string {
 	if p.Version != "" {
 		target += "@" + p.Version
 	}
-	cmd := "str install " + shellWord(target) + " " + shellWord(p.Provider)
+	cmd := "str install " + ShellWord(target) + " " + ShellWord(p.Provider)
 	if p.Channel != "" {
-		cmd += " --channel " + shellWord(p.Channel)
+		cmd += " --channel " + ShellWord(p.Channel)
 	}
 	return cmd
 }
 
-// shellWord quotes a word for a POSIX shell when it needs it.
-func shellWord(s string) string {
+// ShellWord quotes a word for a POSIX shell when it needs it.
+func ShellWord(s string) string {
 	if s == "" {
 		return "''"
 	}

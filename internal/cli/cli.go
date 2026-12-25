@@ -3276,7 +3276,7 @@ func reportSoleCopies(env *Env, ops []recovery.Operation) {
 	for _, op := range ops {
 		fmt.Fprintf(env.Stdout, "  %s\n", op.Path)
 		if op.Restorable() {
-			fmt.Fprintf(env.Stdout, "    restore it with: mv %q %q\n", op.Path, op.Target())
+			fmt.Fprintf(env.Stdout, "    restore it with: mv %s %s\n", engine.ShellWord(op.Path), engine.ShellWord(op.Target()))
 		} else {
 			fmt.Fprintf(env.Stdout, "    move it to %q by hand\n", op.Target())
 		}
