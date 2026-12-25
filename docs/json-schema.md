@@ -4,9 +4,11 @@ This document describes Starpoint's machine-readable output envelope and payload
 
 ## Schema Version
 
-Current schema version: `11`
+Current schema version: `12`
 
-All JSON output, including errors, includes a top-level `schema_version` field. The version applies to the complete response envelope and every command payload. It is independent of the TOML configuration `schema` field. Renaming the executable from `starpoint` to `str` changed nothing here: the envelope, every code and the `doctor` payload's `starpoint` object (which describes Starpoint itself) are the same as before the rename, and so is the version. Every response is `{ "schema_version": 11, ...command fields }`; errors are `{ "schema_version": 11, "error": "..." }` on stderr, and a refusal adds `code`, `exit_code` and, when the command had a plan, `refused` (see "Errors and refusals").
+All JSON output, including errors, includes a top-level `schema_version` field. The version applies to the complete response envelope and every command payload. It is independent of the TOML configuration `schema` field. Renaming the executable from `starpoint` to `str` changed nothing here: the envelope, every code and the `doctor` payload's `starpoint` object (which describes Starpoint itself) are the same as before the rename, and did not change the version at the time. Every response is `{ "schema_version": 12, ...command fields }`; errors are `{ "schema_version": 12, "error": "..." }` on stderr, and a refusal adds `code`, `exit_code` and, when the command had a plan, `refused` (see "Errors and refusals").
+
+Version 12 makes `inventory --compare` distinguish Homebrew casks from same-name formulae. For `channel = "cask"`, a formula-only match yields `drift` with `channel-drift`, an unavailable listing does not establish absence, and `target` may include a `channel` (`formula` or `cask`) and both observed copies. See "Migrating from schema 11 to 12".
 
 Version 11 adds `inventory --compare <manifest>`, a read-only comparison of a manifest captured on another machine with this one: each entry `present`, `drift`, `missing`, `unsupported` or `unknown`, with a code and reason, and a recovery plan of the `str install` commands for what is missing, which Starpoint prints and never runs. Every field a version 10 consumer read keeps its meaning. See "Migrating from schema 10 to 11".
 
@@ -388,7 +390,7 @@ nothing, writes no configuration and leaves no audit entry. It reports:
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "providers": [
     {
       "name": "string",
@@ -458,7 +460,7 @@ resolved, nothing is written. It cannot be combined with `--format toml`.
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "portability": {
     "note": "string",
     "declared":   { "total": "integer", "reproducible": "integer", "unknown": "integer", "unsupported": "integer" },
@@ -515,7 +517,7 @@ installs and does not consult the resolver.
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "comparison": {
     "note": "string",
     "manifest": "/abs/path/laptop.toml",
@@ -650,7 +652,7 @@ not observed; inside a virtualenv the planned effect is a non-destructive
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "operation": "remove",
   "dry_run": false,
   "config_changed": true,
@@ -712,7 +714,7 @@ not observed; inside a virtualenv the planned effect is a non-destructive
 Every error is one JSON document on stderr:
 
 ```json
-{ "schema_version": 11, "error": "string" }
+{ "schema_version": 12, "error": "string" }
 ```
 
 A refusal is an error that a flag would have allowed. Nothing was changed. It
@@ -721,7 +723,7 @@ planned its work, `refused`:
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "error": "string",
   "code": "destructive-unattended | elevated-refused | invoking-user-unresolved | privilege-drop-failed | owner-ambiguous | duplicate-install | provider-ambiguous",
   "exit_code": 3,
@@ -761,7 +763,7 @@ Exit status for every command: `0` success, `1` failure, `2` usage error, `3`,
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 12,
   "error": "refusing to remove unattended: it would delete or replace something (ruff) and --yes (or --no-confirm) was given. Nothing was changed. Review the planned changes, then rerun with --allow-destructive to allow it",
   "code": "destructive-unattended",
   "exit_code": 3,
@@ -1094,6 +1096,12 @@ Version 11 adds; nothing a version 10 consumer read is removed or renamed.
 2. `inventory --compare <manifest>` is new, with its own payload:
    `comparison` and `warnings` (see "Inventory: compare"). Plain
    `inventory`, `--portability` and `--format toml` are unchanged.
+
+## Migrating from schema 11 to 12
+
+1. The version number moved from 11 to 12.
+2. For entries explicitly requesting a Homebrew cask, a same-name formula no longer returns `present`. Distinguish `channel-drift` from provider and version drift. No install is added to the plan in this case.
+3. `comparison.entries[].target[]` can contain both Homebrew copies and can include optional `channel` evidence. Read it alongside the provider name, not as a replacement for it.
 
 ## Versioning Policy
 

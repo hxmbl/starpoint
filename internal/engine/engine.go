@@ -222,8 +222,8 @@ const (
 	// ProgressProviderStart is emitted immediately before the engine calls a
 	// provider's Update for a package.
 	ProgressProviderStart ProgressKind = iota
-	// ProgressPackageDone is emitted immediately after the engine's Update
-	// call for a package returns, on success or failure.
+	// ProgressPackageDone is emitted after the engine has classified the result
+	// of a package update, including any approved pin rewrite.
 	ProgressPackageDone
 )
 
@@ -232,8 +232,10 @@ type Progress struct {
 	Kind     ProgressKind
 	Provider provider.Provider
 	Package  string
-	// Err is set on ProgressPackageDone when the package update failed.
-	Err error
+	Err      error
+	// Unchanged is set on ProgressPackageDone when the provider ran but
+	// Starpoint observed no update. It is not set for failures.
+	Unchanged bool
 }
 
 // notifyProgress reports one Progress event when the caller asked for one.
@@ -319,7 +321,9 @@ func (e *Engine) health(ctx context.Context) map[string]provider.Health {
 	)
 	for _, p := range e.reg.All() {
 		if h, ok := e.cachedHealth(p); ok {
+			mu.Lock()
 			out[p.Name()] = h
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)

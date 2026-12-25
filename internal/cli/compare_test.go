@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hxmbl/starpoint/internal/engine"
 	"github.com/hxmbl/starpoint/internal/model"
+	"github.com/hxmbl/starpoint/internal/providers/brew"
 	"github.com/hxmbl/starpoint/internal/testsupport"
 )
 
@@ -63,8 +66,8 @@ func TestCompareExactMatch(t *testing.T) {
 
 	doc := h.compare(m)
 	c := doc.Comparison
-	if doc.SchemaVersion != 11 {
-		t.Errorf("schema_version = %d, want 11", doc.SchemaVersion)
+	if doc.SchemaVersion != 12 {
+		t.Errorf("schema_version = %d, want 12", doc.SchemaVersion)
 	}
 	if c.Counts.Total != 2 || c.Counts.Present != 2 || len(c.Plan) != 0 {
 		t.Errorf("want both present and an empty plan: %+v plan=%v", c.Counts, c.Plan)
@@ -257,5 +260,50 @@ func TestCompareUsage(t *testing.T) {
 	h.writeManifest("schema = 1\n[[package]]\nname = \"jq\"\nflavour = \"x\"\n")
 	if code, _, _ := h.run("inventory", "--compare", m); code == 0 {
 		t.Error("a manifest with unknown keys is an error, not an empty comparison")
+	}
+}
+
+func TestCompareDistinguishesHomebrewFormulaeFromCasks(t *testing.T) {
+	for _, tc := range []struct {
+		name, formulae, casks, status, code string
+		listingFails                        bool
+	}{
+		{name: "formula is not a cask", formulae: "shared 1.8\n", status: "drift", code: "channel-drift"},
+		{name: "cask matches when both exist", formulae: "shared 1.8\n", casks: "shared 144.0\n", status: "present"},
+		{name: "failed cask listing is not evidence of absence", formulae: "shared 1.8\n", listingFails: true, status: "unknown", code: "not-listed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, "schema = 1\n")
+			manifest := filepath.Join(t.TempDir(), "portable.toml")
+			if err := os.WriteFile(manifest, []byte("schema = 1\n[[package]]\nname = \"shared\"\nprovider = \"brew\"\nchannel = \"cask\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runner := testsupport.NewFakeRunner().WithBin("brew")
+			runner.Set("Homebrew 4.5.0\n", "brew", "--version")
+			runner.Set(tc.formulae, "brew", "list", "--versions", "--formula")
+			if tc.listingFails {
+				runner.SetFail(1, "cannot list casks", "brew", "list", "--versions", "--cask")
+			} else {
+				runner.Set(tc.casks, "brew", "list", "--versions", "--cask")
+			}
+			h.env.Registry.Register(brew.New(runner))
+			out := h.mustRun("inventory", "--compare", manifest, "--json")
+			var payload struct {
+				Comparison engine.Comparison `json:"comparison"`
+			}
+			if err := json.Unmarshal([]byte(out), &payload); err != nil {
+				t.Fatalf("invalid comparison: %v", err)
+			}
+			entries := payload.Comparison.Entries
+			if len(entries) != 1 || entries[0].Status != tc.status || entries[0].Code != tc.code || len(payload.Comparison.Plan) != 0 {
+				t.Fatalf("unexpected comparison: %s", out)
+			}
+			if tc.casks != "" {
+				target := entries[0].Target
+				if len(target) != 2 || target[1].Channel != "cask" || target[1].Version != "144.0" {
+					t.Fatalf("comparison lost the observed cask version: %+v", target)
+				}
+			}
+		})
 	}
 }

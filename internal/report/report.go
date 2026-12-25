@@ -272,7 +272,9 @@ func (w *Writer) JSON() bool { return w.asJSON }
 // a code and reason, and a recovery plan of the `str install` commands for what
 // is missing, which Starpoint prints and never runs. Every field a version 10
 // consumer read keeps its meaning.
-const SchemaVersion = 11
+// Version 12 distinguishes a Homebrew cask from a same-name formula in
+// inventory comparison and identifies the observed channels in target copies.
+const SchemaVersion = 12
 
 // respond emits one flat JSON object: schema_version plus the given fields.
 //

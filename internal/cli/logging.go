@@ -42,7 +42,7 @@ func cmdLogging(env *Env, w *report.Writer, args []string) error {
 	case "":
 		return loggingStatus(env, w, stateDir, logDir)
 	case "prune":
-		return loggingPrune(env, w, stateDir)
+		return loggingPrune(env, w)
 	case "config":
 		return loggingConfig(env, w, stateDir, logDir)
 	default:
@@ -112,16 +112,34 @@ func isGeneratedConfig(path string) bool {
 	return oslog.LooksGenerated(string(data))
 }
 
-func loggingPrune(env *Env, w *report.Writer, stateDir string) error {
-	days, _ := env.retentionWindow()
-	hist, _ := history.New(history.PathIn(stateDir))
-	tracker, _ := tracking.New(tracking.PathIn(stateDir))
+// runRetention keeps store-open failures in the same report as prune errors.
+// A missing file opens as an empty store; a corrupt file must be kept intact
+// and made visible to the person relying on the retention result.
+func (e *Env) runRetention(days int) retention.Report {
+	dir := e.stateDir()
+	if dir == "" {
+		return retention.Report{Days: days, Problems: []string{"cannot locate the Starpoint state directory"}}
+	}
+	hist, historyErr := history.New(history.PathIn(dir))
+	tracker, runsErr := tracking.New(tracking.PathIn(dir))
 	rep := retention.Apply(retention.Options{
 		Days:    days,
-		Audit:   auditlog.New(auditlog.PathIn(stateDir)),
+		Audit:   e.auditLog(),
 		History: hist,
 		Runs:    tracker,
 	})
+	if historyErr != nil {
+		rep.Problems = append(rep.Problems, "transition history: "+historyErr.Error())
+	}
+	if runsErr != nil {
+		rep.Problems = append(rep.Problems, "run history: "+runsErr.Error())
+	}
+	return rep
+}
+
+func loggingPrune(env *Env, w *report.Writer) error {
+	days, _ := env.retentionWindow()
+	rep := env.runRetention(days)
 	env.audit(auditlog.Entry{
 		Event:   auditlog.EventRetention,
 		Command: "logging",

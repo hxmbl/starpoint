@@ -2,10 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hxmbl/starpoint/internal/model"
+	"github.com/hxmbl/starpoint/internal/providers/brew"
 	"github.com/hxmbl/starpoint/internal/testsupport"
 )
 
@@ -178,4 +181,89 @@ func TestAdoptAllTakesOnlyRequestedSoftware(t *testing.T) {
 		t.Errorf("left_unmanaged = %+v", doc.Left)
 	}
 	h.noInstallsOrRemovals()
+}
+
+func TestAdoptRetainsBrewCaskChannel(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		name := "named"
+		if all {
+			name = "bulk"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "schema = 1\n")
+			r := testsupport.NewFakeRunner().WithBin("brew")
+			r.Set("Homebrew 4.5.0\n", "brew", "--version")
+			r.Set("", "brew", "list", "--versions", "--formula")
+			r.Set("firefox 144.0\n", "brew", "list", "--versions", "--cask")
+			r.Set("firefox 144.0\n", "brew", "list", "--versions", "firefox")
+			r.Set("firefox 144.0\n", "brew", "list", "--versions", "--cask", "firefox")
+			r.Set("", "brew", "list", "--formula", "--installed-on-request", "-1")
+			r.Set("firefox\n", "brew", "list", "--cask", "-1")
+			// Homebrew identifies explicitly installed casks from their receipt.
+			room := t.TempDir()
+			r.Set(room+"\n", "brew", "--caskroom")
+			receipt := filepath.Join(room, "firefox", ".metadata", "INSTALL_RECEIPT.json")
+			if err := os.MkdirAll(filepath.Dir(receipt), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(receipt, []byte(`{"installed_on_request":true}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h.env.Registry.Register(brew.New(r))
+			if all {
+				h.mustRun("adopt", "--all", "--provider", "brew", "--yes")
+			} else {
+				h.mustRun("adopt", "firefox", "brew", "--yes")
+			}
+			if got := byName(parseManifest(t, h.configBody()))["firefox"]; got.Provider != brew.Name || got.Channel != brew.ChannelCask {
+				t.Fatalf("adoption must record the installed cask, got %+v\n%s\nBrew calls: %v", got, h.configBody(), r.Calls)
+			}
+		})
+	}
+}
+
+func TestAdoptRefusesAnUnavailableProviderWithoutWriting(t *testing.T) {
+	h := newHarness(t, "schema = 1\n")
+	h.brew.IsAvailable = false
+	h.brew.UnavailableReason = "brew not on PATH"
+	before := h.configBody()
+	if code, out, errOut := h.run("adopt", "jq", "brew", "--yes"); code == 0 || !strings.Contains(errOut, "not on PATH") {
+		t.Errorf("unverified ownership must fail, exit %d:\n%s\n%s", code, out, errOut)
+	}
+	if h.configBody() != before {
+		t.Errorf("unverified ownership was recorded:\n%s", h.configBody())
+	}
+	h.noInstallsOrRemovals()
+}
+
+func TestAdoptDoesNotGuessBetweenBrewFormulaAndCask(t *testing.T) {
+	for _, mode := range []string{"named", "bulk"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t, "schema = 1\n")
+			r := testsupport.NewFakeRunner().WithBin("brew")
+			r.Set("Homebrew 4.5.0\n", "brew", "--version")
+			r.Set("shared 1.0\n", "brew", "list", "--versions", "--formula")
+			r.Set("shared 4.0\n", "brew", "list", "--versions", "--cask")
+			r.Set("shared 1.0\n", "brew", "list", "--versions", "shared")
+			r.Set("shared\n", "brew", "list", "--formula", "--installed-on-request", "-1")
+			r.Set("shared\n", "brew", "list", "--cask", "-1")
+			h.env.Registry.Register(brew.New(r))
+			before := h.configBody()
+			if mode == "bulk" {
+				out := h.mustRun("adopt", "--all", "--provider", "brew", "--yes", "--json")
+				var result struct {
+					Skipped []adoptSkip `json:"skipped"`
+				}
+				h.decode(out, &result)
+				if len(result.Skipped) != 1 || !strings.Contains(result.Skipped[0].Reason, "both a formula and a cask") {
+					t.Errorf("ambiguous item was not reported as skipped: %s", out)
+				}
+			} else if code, _, stderr := h.run("adopt", "shared", "brew", "--yes"); code == 0 || !strings.Contains(stderr, "both a formula and a cask") {
+				t.Errorf("named adoption must refuse a collision, exit %d: %s", code, stderr)
+			}
+			if h.configBody() != before {
+				t.Errorf("an ambiguous choice must leave configuration unchanged:\n%s", h.configBody())
+			}
+		})
+	}
 }

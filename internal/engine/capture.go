@@ -174,7 +174,15 @@ func (e *Engine) Capture(inv Inventory, doc *config.Document, opts CaptureOption
 					strings.Join(providers, " and "), name)})
 			continue
 		}
-		if p, ok := configured[[2]string{chosen.Provider, name}]; ok && chosen.Managed {
+		p, recorded := configured[[2]string{chosen.Provider, name}]
+		_, channelObserved := chosen.channels[p.Channel]
+		if len(chosen.channels) > 1 && (!recorded || !channelObserved) {
+			out.Notes = append(out.Notes, CaptureNote{Provider: chosen.Provider, Name: name,
+				Code: CaptureAmbiguous, Candidates: []string{chosen.Provider},
+				Message: "the provider reports multiple channels with this name; declare the intended channel explicitly in the configuration"})
+			continue
+		}
+		if recorded && chosen.Managed {
 			out.Manifest.Packages = append(out.Manifest.Packages, p)
 			continue
 		}
@@ -213,6 +221,7 @@ func pickIdentity(items []InventoryItem) (InventoryItem, bool) {
 // captureEntry is the manifest entry for one unmanaged package.
 func (e *Engine) captureEntry(it InventoryItem, opts CaptureOptions, out *Capture) model.Package {
 	p := model.Package{Name: it.Name, Provider: it.Provider}
+	p.Channel = it.channel
 	var caps struct {
 		pin   bool
 		scope model.Scope

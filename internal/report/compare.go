@@ -73,6 +73,9 @@ func here(copies []engine.TargetCopy) string {
 			s += ", "
 		}
 		s += c.Provider
+		if c.Channel != "" {
+			s += "/" + c.Channel
+		}
 		if c.Version != "" {
 			s += " " + c.Version
 		}

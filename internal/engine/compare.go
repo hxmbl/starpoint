@@ -2,10 +2,13 @@ package engine
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/hxmbl/starpoint/internal/model"
+	"github.com/hxmbl/starpoint/internal/providers/brew"
 	"github.com/hxmbl/starpoint/internal/providers/system"
 )
 
@@ -38,6 +41,8 @@ const (
 	// CmpProviderDrift: the provider the manifest names does not have it,
 	// another provider here does.
 	CmpProviderDrift = "provider-drift"
+	// CmpChannelDrift: the provider has the name, but only in another channel.
+	CmpChannelDrift = "channel-drift"
 	// CmpProviderUnavailable: the provider is one Starpoint has, but it is
 	// not usable on this machine (not installed, or failing its health check).
 	CmpProviderUnavailable = "provider-unavailable"
@@ -59,6 +64,7 @@ const CompareNote = "A comparison of the manifest with what the providers on thi
 type TargetCopy struct {
 	Provider string `json:"provider"`
 	Version  string `json:"version,omitempty"`
+	Channel  string `json:"channel,omitempty"`
 }
 
 // CompareEntry is one manifest entry compared with the target.
@@ -193,7 +199,17 @@ func (e *Engine) Compare(inv Inventory, manifest string, pkgs []model.Package) C
 func (e *Engine) compareOne(p model.Package, seen []InventoryItem, provs map[string]InventoryProvider) CompareEntry {
 	en := CompareEntry{Name: p.Name, Provider: p.Provider, Version: p.Version, Channel: p.Channel, Scope: p.Scope, Target: []TargetCopy{}}
 	for _, it := range seen {
-		en.Target = append(en.Target, TargetCopy{Provider: it.Provider, Version: it.Version})
+		if it.Provider == brew.Name && len(it.channels) != 0 {
+			for _, channel := range slices.Sorted(maps.Keys(it.channels)) {
+				typ := channel
+				if typ == "" {
+					typ = "formula"
+				}
+				en.Target = append(en.Target, TargetCopy{Provider: it.Provider, Version: it.channels[channel], Channel: typ})
+			}
+		} else {
+			en.Target = append(en.Target, TargetCopy{Provider: it.Provider, Version: it.Version})
+		}
 	}
 	sort.SliceStable(en.Target, func(i, j int) bool { return en.Target[i].Provider < en.Target[j].Provider })
 
@@ -220,10 +236,19 @@ func (e *Engine) compareOne(p model.Package, seen []InventoryItem, provs map[str
 		}
 	}
 	if same != nil {
-		if p.Version != "" && same.Version != p.Version {
+		version := same.Version
+		if p.Provider == brew.Name && p.Channel == brew.ChannelCask {
+			var found bool
+			version, found = same.channels[p.Channel]
+			if !found {
+				return cmpStatus(en, CompareDrift, CmpChannelDrift,
+					"Homebrew has a formula with this name, not the cask the manifest asks for; installing a second copy is not planned")
+			}
+		}
+		if p.Version != "" && version != p.Version {
 			en = cmpStatus(en, CompareDrift, CmpVersionDrift, fmt.Sprintf(
 				"the manifest pins %s and %s has %s here; changing it would replace the installed version, so it is not planned",
-				p.Version, p.Provider, orUnknown(same.Version)))
+				p.Version, p.Provider, orUnknown(version)))
 			en.Commands = []string{"declare the pin in this machine's configuration and run 'str sync', which shows and confirms the change first"}
 			return en
 		}
@@ -247,9 +272,9 @@ func (e *Engine) compareOne(p model.Package, seen []InventoryItem, provs map[str
 			"%s has it here, not %s; installing it through %s would make a second copy, so it is not planned",
 			owner, p.Provider, p.Provider))
 		if len(others) == 1 && others[0].Provider != system.Name {
-			en.Commands = append(en.Commands, fmt.Sprintf("str adopt %s %s", shellWord(p.Name), others[0].Provider))
+			en.Commands = append(en.Commands, fmt.Sprintf("str adopt %s %s", ShellWord(p.Name), others[0].Provider))
 		}
-		en.Commands = append(en.Commands, fmt.Sprintf("str install %s %s --allow-duplicate", shellWord(p.Name), p.Provider))
+		en.Commands = append(en.Commands, installCommand(p)+" --allow-duplicate")
 		return en
 	}
 	switch {
@@ -300,14 +325,23 @@ func compareUnnamed(en CompareEntry, seen []InventoryItem) CompareEntry {
 			reason = "the manifest names no provider and only the operating system has it here; Starpoint will not guess whether that copy is the one meant"
 		}
 		en = cmpStatus(en, CompareUnknown, PortUnknownProvider, reason)
-		en.Commands = []string{fmt.Sprintf("str install %s <provider>", shellWord(en.Name))}
+		en.Commands = []string{fmt.Sprintf("str install %s <provider>", ShellWord(en.Name))}
 		return en
 	case 1:
 		en.Resolved = owners[0].Provider
-		if en.Version != "" && owners[0].Version != en.Version {
+		version := owners[0].Version
+		if owners[0].Provider == brew.Name && en.Channel == brew.ChannelCask {
+			v, found := owners[0].channels[en.Channel]
+			if !found {
+				return cmpStatus(en, CompareDrift, CmpChannelDrift,
+					"Homebrew has a formula with this name, not the cask the manifest asks for; installing a second copy is not planned")
+			}
+			version = v
+		}
+		if en.Version != "" && version != en.Version {
 			en = cmpStatus(en, CompareDrift, CmpVersionDrift, fmt.Sprintf(
 				"the manifest pins %s and %s has %s here; changing it would replace the installed version, so it is not planned",
-				en.Version, owners[0].Provider, orUnknown(owners[0].Version)))
+				en.Version, owners[0].Provider, orUnknown(version)))
 			return en
 		}
 		en.Status = ComparePresent
@@ -333,15 +367,15 @@ func installCommand(p model.Package) string {
 	if p.Version != "" {
 		target += "@" + p.Version
 	}
-	cmd := "str install " + shellWord(target) + " " + shellWord(p.Provider)
+	cmd := "str install " + ShellWord(target) + " " + ShellWord(p.Provider)
 	if p.Channel != "" {
-		cmd += " --channel " + shellWord(p.Channel)
+		cmd += " --channel " + ShellWord(p.Channel)
 	}
 	return cmd
 }
 
-// shellWord quotes a word for a POSIX shell when it needs it.
-func shellWord(s string) string {
+// ShellWord quotes a word for a POSIX shell when it needs it.
+func ShellWord(s string) string {
 	if s == "" {
 		return "''"
 	}

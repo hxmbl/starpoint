@@ -99,6 +99,9 @@ type Installation struct {
 	Provider string `json:"provider"`
 	// Scope is the observed placement.
 	Scope Scope `json:"scope,omitempty"`
+	// Channel is the provider-reported selector used when capturing an
+	// installation as configuration. It is not part of the JSON envelope.
+	Channel string `json:"-"`
 	// Pinned reports whether the provider is holding this at an explicitly
 	// requested version.
 	Pinned bool `json:"pinned,omitempty"`

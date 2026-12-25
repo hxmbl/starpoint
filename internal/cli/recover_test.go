@@ -194,3 +194,62 @@ func TestRecoverRejectsUnknownOption(t *testing.T) {
 		t.Errorf("unknown option should be a usage error, got success:\n%s", out.String())
 	}
 }
+
+func TestRecoveryCoversNestedProjectWritesAndIgnoresUnrelatedTemps(t *testing.T) {
+	h := newHarness(t, "schema = 1\n")
+	projectPath := filepath.Join(h.env.WorkDir, "project")
+	h.env.WorkDir = filepath.Join(projectPath, "subdir")
+	if err := os.MkdirAll(h.env.WorkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(projectPath, ".starpoint.toml")
+	interrupted := project + ".tmp"
+	unrelated := filepath.Join(projectPath, "unrelated.toml.tmp")
+	for _, path := range []string{project, interrupted, unrelated} {
+		if err := os.WriteFile(path, []byte("schema = 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, command := range []string{"doctor", "recover"} {
+		out := h.mustRun(command)
+		if !strings.Contains(out, interrupted) || strings.Contains(out, unrelated) {
+			t.Fatalf("%s did not show the exact impacted project path: %s", command, out)
+		}
+	}
+	if code, _, stderr := h.run("sync", "--yes"); code == 0 || !strings.Contains(stderr, interrupted) {
+		t.Fatalf("write guard should stop on the project config: code %d stderr %s", code, stderr)
+	}
+	h.mustRun("recover", "--discard", "--yes")
+	if _, err := os.Stat(interrupted); !os.IsNotExist(err) {
+		t.Fatalf("project temp was not discarded: %v", err)
+	}
+	for _, path := range []string{project, unrelated} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("recovery touched %s: %v", path, err)
+		}
+	}
+	h.mustRun("sync", "--yes")
+}
+
+func TestRecoveryRechecksProjectCandidateAfterConfirmation(t *testing.T) {
+	h := newHarness(t, "schema = 1\n")
+	h.env.WorkDir = t.TempDir()
+	project := filepath.Join(h.env.WorkDir, ".starpoint.toml")
+	for _, path := range []string{project, project + ".tmp"} {
+		if err := os.WriteFile(path, []byte("schema = 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.env.Confirm = func(string) (bool, error) { return true, os.Remove(project) }
+	code, _, stderr := h.run("recover", "--discard")
+	if code == 0 || !strings.Contains(stderr, "nothing was discarded") {
+		t.Fatalf("approval must not survive a change to sole-copy status: code %d stderr %s", code, stderr)
+	}
+	out := h.mustRun("recover", "--discard", "--yes")
+	if !strings.Contains(out, "Nothing was discarded") {
+		t.Fatalf("a first project write must be preserved: %s", out)
+	}
+	if _, err := os.Stat(project + ".tmp"); err != nil {
+		t.Fatalf("only copy was lost: %v", err)
+	}
+}

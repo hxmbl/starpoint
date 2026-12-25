@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -576,6 +577,9 @@ func (e *Engine) describeAdd(ctx context.Context, doc *config.Document, pkg mode
 		switch {
 		case !known:
 			return nil, fmt.Errorf("provider %q is not known to this build", resolution.Provider)
+		case !available[resolution.Provider].Available && opts.AdoptOnly:
+			return nil, fmt.Errorf("%s: cannot verify ownership through %s: %s; nothing was recorded",
+				pkg.Name, resolution.Provider, available[resolution.Provider].Reason)
 		case !available[resolution.Provider].Available:
 			// Record the intent, report the blocker.
 			warnings = append(warnings, model.Warning{
@@ -758,7 +762,17 @@ func (e *Engine) Update(ctx context.Context, doc *config.Document, opts Options)
 			conflict, note, err := e.pinConflict(ctx, doc, p, pkg, resolution.Provider, opts)
 			switch {
 			case err != nil:
+				observed := obs.finish(ctx, model.EffectModify)
 				failures = append(failures, fmt.Sprintf("%s: %s", pkg.Name, err.Error()))
+				if len(observed) > 0 {
+					// A pin move that changed files but could not be verified or
+					// recorded is still a machine change and must not vanish.
+					res.Applied = append(res.Applied, finishEffects(failed(model.PlannedAction{
+						Action: model.ActionUpdate,
+						State:  state,
+						Note:   err.Error(),
+					}, err), observed))
+				}
 			case conflict == nil:
 				skip(model.WarnPinKept, pkg, resolution.Provider, note)
 			case conflict.Resolution == "pending" && opts.UpdatePinned[pkg.Name]:
@@ -834,8 +848,22 @@ func (e *Engine) Update(ctx context.Context, doc *config.Document, opts Options)
 		notifyProgress(opts, Progress{Kind: ProgressProviderStart, Provider: p, Package: pkg.Name})
 		after, err := p.Update(ctx, pkg)
 		observed := obs.finish(ctx, model.EffectModify, after)
-		notifyProgress(opts, Progress{Kind: ProgressPackageDone, Provider: p, Package: pkg.Name, Err: err})
+		done := Progress{Kind: ProgressPackageDone, Provider: p, Package: pkg.Name}
+		changedOnDisk := slices.ContainsFunc(observed, func(effect model.Effect) bool {
+			return effect.Evidence == model.EvidenceObserved
+		})
+		if err == nil {
+			// A versionless package (for example a Flatpak app with no exported
+			// command) can be updated successfully without a version string or an
+			// observed filesystem change; a non-nil installation is the proof.
+			versionless := before.Version == "" && after != nil && after.Version == ""
+			if after == nil || (!changedOnDisk && (before.Version == "" || after.Version == "") && !versionless) {
+				err = fmt.Errorf("%s finished the upgrade but could not verify its effect on the installed package", p.Name())
+			}
+		}
 		if err != nil {
+			done.Err = err
+			notifyProgress(opts, done)
 			failures = append(failures, fmt.Sprintf("%s: %s", pkg.Name, err.Error()))
 			if len(observed) > 0 {
 				// A failed upgrade that still changed files is reported as an
@@ -847,21 +875,30 @@ func (e *Engine) Update(ctx context.Context, doc *config.Document, opts Options)
 			continue
 		}
 		to := shortOr(versionOf(after), "unknown")
-		if from == to && len(observed) == 0 {
+		if before.Version == after.Version && !changedOnDisk {
+			done.Unchanged = true
+			notifyProgress(opts, done)
 			skip(model.WarnAlreadyCurrent, pkg, resolution.Provider,
 				fmt.Sprintf("%s is already current (%s)", pkg.Name, to))
 			continue
 		}
-		observed = append(observed, packageEffect(model.EffectModify, resolution.Provider, pkg.Name,
-			after, versionOf(before), versionOf(after), model.EvidenceReported))
-		action := finishEffects(model.PlannedAction{
+		action := model.PlannedAction{
 			Action:  model.ActionUpdate,
 			State:   state,
 			Outcome: model.OutcomeApplied,
-			Note:    fmt.Sprintf("%s -> %s", from, to),
-			Changes: []model.ActionTransition{{Kind: model.ChangeVersion, From: versionOf(before), To: versionOf(after)}},
-		}, observed)
+			Note:    "observed changes; version change not verified",
+		}
+		if before.Version != "" && after.Version != "" && before.Version != after.Version {
+			action.Note = fmt.Sprintf("%s -> %s", from, to)
+			action.Changes = []model.ActionTransition{{Kind: model.ChangeVersion, From: before.Version, To: after.Version}}
+			observed = append(observed, packageEffect(model.EffectModify, resolution.Provider, pkg.Name,
+				after, before.Version, after.Version, model.EvidenceReported))
+		} else if before.Version != "" && before.Version == after.Version {
+			action.Note = fmt.Sprintf("observed changes at version %s", to)
+		}
+		action = finishEffects(action, observed)
 		res.Applied = append(res.Applied, action)
+		notifyProgress(opts, done)
 		res.Warnings = append(res.Warnings, action.Warnings...)
 		// Record execution in tracking system
 		if e.tracker != nil {
@@ -921,19 +958,31 @@ func (e *Engine) pinConflict(ctx context.Context, doc *config.Document, p provid
 	} else {
 		inst, err = p.Install(ctx, provider.Request{Package: target, Dir: opts.Dir})
 	}
-	notifyProgress(opts, Progress{Kind: ProgressPackageDone, Provider: p, Package: pkg.Name, Err: err})
+	done := Progress{Kind: ProgressPackageDone, Provider: p, Package: pkg.Name}
+	if err == nil {
+		switch {
+		case inst == nil || inst.Version == "":
+			err = fmt.Errorf("%s did not verify the installed version; the pin was not changed", p.Name())
+		case model.VersionMatches(pkg.Version, inst.Version):
+			err = fmt.Errorf("%s still reports %s; the pin was not changed", p.Name(), inst.Version)
+		case model.CompareVersions(inst.Version, pkg.Version) <= 0:
+			err = fmt.Errorf("%s reports %s, which is not newer than the pin %s; the pin was not changed", p.Name(), inst.Version, pkg.Version)
+		}
+	}
 	if err != nil {
+		done.Err = err
+		notifyProgress(opts, done)
 		return nil, "", fmt.Errorf("updating past the pin: %w", err)
 	}
-	newPin := latest
-	if inst != nil && inst.Version != "" {
-		newPin = inst.Version
-	}
+	newPin := inst.Version
 	conflict.Available = newPin
 	path, err := rewritePin(doc, pkg.Name, newPin)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s was updated to %s but the pin could not be rewritten: %w", pkg.Name, newPin, err)
+		done.Err = fmt.Errorf("%s was updated to %s but the pin could not be rewritten: %w", pkg.Name, newPin, err)
+		notifyProgress(opts, done)
+		return nil, "", done.Err
 	}
+	notifyProgress(opts, done)
 	conflict.Resolution = "updated"
 	conflict.ConfigPath = path
 	if e.tracker != nil {

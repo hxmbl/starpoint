@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hxmbl/starpoint/internal/model"
 	"github.com/hxmbl/starpoint/internal/provider"
@@ -53,7 +54,9 @@ func TestObservationClassifiesEveryChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Remove(replaced)
-	testsupport.WriteFile(t, replaced, "two\n")
+	// Use distinct lengths so an immediate inode reuse on a coarse clock
+	// cannot make the fixture indistinguishable from the old file.
+	testsupport.WriteFile(t, replaced, "replacement\n")
 	_ = os.Remove(relinked)
 	_ = os.Symlink("/elsewhere/pip/b", relinked)
 	testsupport.WriteFile(t, created, "new\n")
@@ -238,6 +241,12 @@ func TestTransitionRestoredHandOverReportsNoUninstall(t *testing.T) {
 	f.eng.home = t.TempDir()
 	f.uv.With(model.Installation{Name: "cowsay", Version: "6.0", Path: sb.exe})
 	testsupport.WriteFile(t, sb.exe, "#!/bin/sh\n# uv\n")
+	// The rewrite can reuse the inode, size and permissions. Make the old
+	// timestamp unambiguous even on filesystems with coarse clock resolution.
+	old := time.Unix(1, 0)
+	if err := os.Chtimes(sb.exe, old, old); err != nil {
+		t.Fatal(err)
+	}
 	sb.pip.InstallError = &provider.Error{Provider: "pip", Kind: provider.ErrNetwork, Message: "offline"}
 
 	done, _ := f.eng.ExecuteTransition(context.Background(), f.transitionState("cowsay"), Options{NoConfirm: true})

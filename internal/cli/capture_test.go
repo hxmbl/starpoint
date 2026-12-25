@@ -8,6 +8,7 @@ import (
 
 	"github.com/hxmbl/starpoint/internal/config"
 	"github.com/hxmbl/starpoint/internal/model"
+	"github.com/hxmbl/starpoint/internal/providers/brew"
 	"github.com/hxmbl/starpoint/internal/testsupport"
 )
 
@@ -226,5 +227,50 @@ func TestInventoryTOMLWritesScopeOnlyWhenItSaysSomething(t *testing.T) {
 	got := byName(parseManifest(t, h.mustRun("inventory", "--format", "toml")))
 	if got["ruff"].Scope != "" || got["black"].Scope != model.ScopeGlobal {
 		t.Errorf("scope: ruff=%q black=%q", got["ruff"].Scope, got["black"].Scope)
+	}
+}
+
+func TestInventoryTOMLPreservesObservedBrewCaskChannel(t *testing.T) {
+	h := newHarness(t, "schema = 1\n")
+	response := testsupport.NewFakeRunner().WithBin("brew")
+	response.Set("Homebrew 4.5.0\n", "brew", "--version")
+	response.Set("jq 1.8\n", "brew", "list", "--versions", "--formula")
+	response.Set("firefox 144.0\n", "brew", "list", "--versions", "--cask")
+	h.env.Registry.Register(brew.New(response))
+	out := h.mustRun("inventory", "--provider", "brew", "--format", "toml", "firefox", "jq")
+	got := byName(parseManifest(t, out))
+	if got["firefox"].Channel != brew.ChannelCask || got["jq"].Provider != brew.Name || got["jq"].Channel != "" {
+		t.Fatalf("the two Brew types must round-trip without a manual edit: %+v\n%s", got, out)
+	}
+}
+
+func TestInventoryTOMLRefusesToGuessBrewTypeOnNameCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name, channel string
+	}{
+		{name: "no recorded selection"},
+		{name: "explicit cask", channel: brew.ChannelCask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := "schema = 1\n"
+			if tc.channel != "" {
+				cfg += "[[package]]\nname = \"shared\"\nprovider = \"brew\"\nchannel = \"cask\"\n"
+			}
+			h := newHarness(t, cfg)
+			response := testsupport.NewFakeRunner().WithBin("brew")
+			response.Set("Homebrew 4.5.0\n", "brew", "--version")
+			response.Set("shared 1.8\n", "brew", "list", "--versions", "--formula")
+			response.Set("shared 144.0\n", "brew", "list", "--versions", "--cask")
+			h.env.Registry.Register(brew.New(response))
+			out := h.mustRun("inventory", "--provider", "brew", "--format", "toml", "shared")
+			got := byName(parseManifest(t, out))
+			if tc.channel == "" {
+				if len(got) != 0 || !strings.Contains(out, "ambiguous-identity") {
+					t.Fatalf("capture made an ambiguous selection: %s", out)
+				}
+			} else if got["shared"].Channel != tc.channel {
+				t.Fatalf("capture lost the explicit selection: %s", out)
+			}
+		})
 	}
 }

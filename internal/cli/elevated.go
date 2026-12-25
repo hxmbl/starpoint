@@ -311,6 +311,12 @@ func (e *Env) alignOwnFiles() {
 		}
 		// The mutation locks live beside the configuration.
 		effects = append(effects, p.Tree(filepath.Join(filepath.Dir(path), ".starpoint"))...)
+		for _, project := range config.ProjectPaths(e.WorkDir) {
+			dot := filepath.Join(filepath.Dir(project), ".starpoint")
+			if _, err := os.Stat(dot); err == nil {
+				effects = append(effects, p.Tree(dot)...)
+			}
+		}
 	}
 	effects = model.MergeEffects(nil, effects...)
 	if len(effects) == 0 {
