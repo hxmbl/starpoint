@@ -321,7 +321,9 @@ func (e *Engine) health(ctx context.Context) map[string]provider.Health {
 	)
 	for _, p := range e.reg.All() {
 		if h, ok := e.cachedHealth(p); ok {
+			mu.Lock()
 			out[p.Name()] = h
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)
