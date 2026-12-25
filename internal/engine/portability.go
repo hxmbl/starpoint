@@ -230,6 +230,10 @@ func (e *Engine) portDiscovered(name string, items []InventoryItem) PortabilityE
 	}
 	it := items[0]
 	en.Provider = it.Provider
+	if channels := it.InstalledChannels(); len(channels) > 1 {
+		return unknown(en, PortAmbiguous, fmt.Sprintf(
+			"%s reports multiple channels with this name, and nothing records which one is wanted", it.Provider))
+	}
 	if it.Requested != RequestedYes {
 		return unknown(en, PortMissingMetadata,
 			it.Provider+" cannot say whether it was installed on purpose, so it is not known to be part of the setup")
