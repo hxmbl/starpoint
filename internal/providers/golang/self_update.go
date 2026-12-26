@@ -4,6 +4,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func (p *Provider) PlanExecutableUpdate(ctx context.Context, resolved string) (*
 		return nil, nil
 	}
 	if env.GOOS == "" || env.GOARCH == "" || env.GOOS != env.GOHOSTOS || env.GOARCH != env.GOHOSTARCH {
-		return nil, fmt.Errorf("Go is not configured for a native install; check GOOS and GOARCH")
+		return nil, errors.New("native install is not configured for Go; check GOOS and GOARCH")
 	}
 
 	args := []string{"install", starpointCommand + "@latest"}

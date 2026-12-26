@@ -51,7 +51,11 @@ func versionedGoFixture(t *testing.T) []byte {
 		testsupport.WriteFile(t, filepath.Join(proxy, module, "@v", ext), data)
 	}
 	bin := filepath.Join(root, "bin")
-	cmd := osexec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", "go"), "install", module+"/cmd/str@"+version)
+	goTool, err := osexec.LookPath("go")
+	if err != nil {
+		t.Skipf("go tool not on PATH: %v", err)
+	}
+	cmd := osexec.CommandContext(t.Context(), goTool, "install", module+"/cmd/str@"+version)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOBIN="+bin, "GOMODCACHE="+filepath.Join(root, "modcache"),
 		"GOPROXY="+(&url.URL{Scheme: "file", Path: proxy}).String(), "GOSUMDB=off", "GOENV=off", "GOFLAGS=-modcacherw", "GONOPROXY=", "GOPRIVATE=", "GOTOOLCHAIN=local", "GO111MODULE=on",

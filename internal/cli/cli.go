@@ -2805,7 +2805,7 @@ func cmdUpdate(ctx context.Context, env *Env, w *report.Writer, args []string, a
 			if selfErr != nil {
 				action.Outcome = model.OutcomeFailed
 				action.Error = selfErr.Error()
-				updateErr = errors.Join(updateErr, fmt.Errorf("Starpoint self-update: %w", selfErr))
+				updateErr = errors.Join(updateErr, fmt.Errorf("starpoint self-update: %w", selfErr))
 			} else {
 				action.Outcome = model.OutcomeApplied
 				action.Note = "Starpoint itself: provider command completed for " + selfPlan.path
