@@ -93,7 +93,7 @@ case "$1 $2" in
 	name="$1"
 	mkdir -p "$bin" "$tools/$name" || exit 1
 	id -u > "$tools/$name/installed-by"
-	printf '#!/bin/sh\\necho ok\\n' > "$bin/$name" && chmod 755 "$bin/$name" ;;
+	printf '#!/bin/sh\necho ok\n' > "$bin/$name" && chmod 755 "$bin/$name" ;;
 *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 `
