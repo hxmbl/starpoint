@@ -94,14 +94,14 @@ func TestInstalled(t *testing.T) {
 
 func TestInstallUsesBranchForChannel(t *testing.T) {
 	p, r := newProvider(t)
-	r.Set("", "flatpak", "install", "--system", "--noninteractive", "org.gimp.GIMP//beta")
+	r.Set("", "flatpak", "install", "--system", "--noninteractive", "--", "org.gimp.GIMP//beta")
 	r.Set("org.gimp.GIMP\t2.10.38\n", "flatpak", "list", "--system", "--app", "--columns=application,version")
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "org.gimp.GIMP", Channel: "beta"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("flatpak", "install", "--system", "--noninteractive", "org.gimp.GIMP//beta") {
+	if !r.Ran("flatpak", "install", "--system", "--noninteractive", "--", "org.gimp.GIMP//beta") {
 		t.Errorf("a channel must be passed as a Flatpak branch, calls: %v", r.Calls)
 	}
 }
@@ -152,7 +152,7 @@ func TestErrorClassification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		p, r := newProvider(t)
-		r.SetFail(1, tc.output, "flatpak", "install", "--system", "--noninteractive", "org.example.App")
+		r.SetFail(1, tc.output, "flatpak", "install", "--system", "--noninteractive", "--", "org.example.App")
 		_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "org.example.App"}})
 		pe, ok := provider.AsProviderError(err)
 		if !ok {

@@ -213,11 +213,14 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 // default install, so it works without knowing where the user keeps nixpkgs. A
 // machine with no registry entry for nixpkgs is told so by the error Nix prints.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	target := "nixpkgs#" + req.Package.Name
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}
-	res, err := p.run(ctx, "profile", "install", target)
+	res, err := p.run(ctx, "profile", "install", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run nix profile install", err)
 	}

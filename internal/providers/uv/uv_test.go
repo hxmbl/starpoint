@@ -81,39 +81,39 @@ func TestInstalledResolvesSingleTool(t *testing.T) {
 
 func TestInstallUsesPEP440Pin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Set("", "uv", "tool", "install", "ruff==0.6.0")
+	r.Set("", "uv", "tool", "install", "--", "ruff==0.6.0")
 	_, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "ruff", Version: "0.6.0"},
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("uv", "tool", "install", "ruff==0.6.0") {
+	if !r.Ran("uv", "tool", "install", "--", "ruff==0.6.0") {
 		t.Errorf("expected a PEP 440 pin, calls: %v", r.Calls)
 	}
 }
 
 func TestInstallNormalisesDoubleEqualsPin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Set("", "uv", "tool", "install", "ruff==0.6.0")
+	r.Set("", "uv", "tool", "install", "--", "ruff==0.6.0")
 	_, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "ruff", Version: "==0.6.0"},
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("uv", "tool", "install", "ruff==0.6.0") {
+	if !r.Ran("uv", "tool", "install", "--", "ruff==0.6.0") {
 		t.Errorf("a '==' prefix must not be doubled, calls: %v", r.Calls)
 	}
 }
 
 func TestInstallWithoutPin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Set("", "uv", "tool", "install", "ruff")
+	r.Set("", "uv", "tool", "install", "--", "ruff")
 	if _, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "ruff"}}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("uv", "tool", "install", "ruff") {
+	if !r.Ran("uv", "tool", "install", "--", "ruff") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -143,14 +143,14 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("uv", "tool", "install", "ruff") {
+	if r.Ran("uv", "tool", "install", "--", "ruff") {
 		t.Error("a dry run must not invoke uv")
 	}
 }
 
 func TestUnknownPackageIsTypedNotFound(t *testing.T) {
 	p, r := newProvider(t)
-	r.SetFail(1, "error: Failed to parse: package `nope` was not found in the registry", "uv", "tool", "install", "nope")
+	r.SetFail(1, "error: Failed to parse: package `nope` was not found in the registry", "uv", "tool", "install", "--", "nope")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "nope"}})
 	pe, ok := provider.AsProviderError(err)
 	if !ok {
@@ -174,7 +174,7 @@ func TestExistingExecutableIsAConflictThatNamesTheFile(t *testing.T) {
 	// package in 1ms", which is the one line that explains nothing.
 	p, r := newProvider(t)
 	r.SetFail(2, "Resolved 1 package in 1ms\nerror: Executable already exists: cowsay (use `--force` to overwrite)",
-		"uv", "tool", "install", "cowsay")
+		"uv", "tool", "install", "--", "cowsay")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "cowsay"}})
 	pe, ok := provider.AsProviderError(err)
 	if !ok {
@@ -191,7 +191,7 @@ func TestExistingExecutableIsAConflictThatNamesTheFile(t *testing.T) {
 func TestOtherFailuresCarryTheMeaningfulStderr(t *testing.T) {
 	p, r := newProvider(t)
 	r.SetFail(2, "Resolved 3 packages in 2ms\nerror: Failed to install entrypoint\n  Caused by: Permission denied (os error 13)",
-		"uv", "tool", "install", "cowsay")
+		"uv", "tool", "install", "--", "cowsay")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "cowsay"}})
 	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
 		t.Errorf("the cause should be in the error, got %v", err)

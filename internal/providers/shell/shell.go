@@ -190,6 +190,15 @@ func Failure(name, op, msg string, err error) *provider.Error {
 	return Err(name, op, provider.ErrFailed, msg, err)
 }
 
+// ValidatePackageName rejects a package name before it reaches a package
+// manager. Config and other callers can provide untrusted names.
+func ValidatePackageName(providerName, name string) error {
+	if err := model.ValidatePackageName(name); err != nil {
+		return Err(providerName, "install", provider.ErrInvalidInput, err.Error(), err)
+	}
+	return nil
+}
+
 // UnsupportedVerify builds an unsupported error for Verify operations.
 func UnsupportedVerify(name string) *provider.Error {
 	return Unsupported(name, "verify", "this provider does not support executable verification")

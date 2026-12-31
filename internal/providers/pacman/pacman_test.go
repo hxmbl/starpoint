@@ -18,7 +18,7 @@ func newProvider(t *testing.T) (*Provider, *testsupport.FakeRunner) {
 	p.platform = func() bool { return true }
 	r.Set(" .--                  Pacman v6.0.2 - libalpm v14.0.2", "pacman", "--version")
 	// Successful mutations produce no output.
-	r.Set("", "pacman", "-S", "--noconfirm", "git")
+	r.Set("", "pacman", "-S", "--noconfirm", "--", "git")
 	r.Set("", "pacman", "-R", "--noconfirm", "git")
 	return p, r
 }
@@ -86,7 +86,7 @@ func TestInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("pacman", "-S", "--noconfirm", "git") {
+	if !r.Ran("pacman", "-S", "--noconfirm", "--", "git") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -111,7 +111,7 @@ func TestInstallRefusesVersionPin(t *testing.T) {
 func TestRemoveAndUpgradeCommands(t *testing.T) {
 	p, r := newProvider(t)
 	r.Set("", "pacman", "-R", "--noconfirm", "git")
-	r.Set("", "pacman", "-S", "--noconfirm", "git")
+	r.Set("", "pacman", "-S", "--noconfirm", "--", "git")
 	r.Set("git 2.44.0-1", "pacman", "-Q", "git")
 
 	if err := p.Remove(context.Background(), model.Package{Name: "git"}); err != nil {
@@ -123,7 +123,7 @@ func TestRemoveAndUpgradeCommands(t *testing.T) {
 	if _, err := p.Update(context.Background(), model.Package{Name: "git"}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if !r.Ran("pacman", "-S", "--noconfirm", "git") {
+	if !r.Ran("pacman", "-S", "--noconfirm", "--", "git") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -135,7 +135,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("pacman", "-S", "--noconfirm", "git") {
+	if r.Ran("pacman", "-S", "--noconfirm", "--", "git") {
 		t.Error("a dry run must not run pacman -S")
 	}
 }

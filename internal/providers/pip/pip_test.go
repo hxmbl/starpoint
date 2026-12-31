@@ -127,8 +127,8 @@ func TestDiscoverIgnoresCommentsAndBlanks(t *testing.T) {
 
 func TestInstallUsesUserSiteAndHonoursAPin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Responses["pip3 install --user pillow==12.3.0"] = exec.Result{}
-	r.Responses["pip3 install --user pillow"] = exec.Result{}
+	r.Responses["pip3 install --user -- pillow==12.3.0"] = exec.Result{}
+	r.Responses["pip3 install --user -- pillow"] = exec.Result{}
 
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "pillow", Version: "12.3.0"},
@@ -137,7 +137,7 @@ func TestInstallUsesUserSiteAndHonoursAPin(t *testing.T) {
 	}
 	// --user is not optional here: a system site-packages needs root, and this
 	// provider must never plan something that needs elevation.
-	if !r.Ran("pip3", "install", "--user", "pillow==12.3.0") {
+	if !r.Ran("pip3", "install", "--user", "--", "pillow==12.3.0") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 	if _, err := p.Install(context.Background(), provider.Request{
@@ -145,7 +145,7 @@ func TestInstallUsesUserSiteAndHonoursAPin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("pip3", "install", "--user", "pillow") {
+	if !r.Ran("pip3", "install", "--user", "--", "pillow") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -183,7 +183,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("pip3", "install", "--user", "pillow") {
+	if r.Ran("pip3", "install", "--user", "--", "pillow") {
 		t.Error("a dry run must not invoke pip")
 	}
 }

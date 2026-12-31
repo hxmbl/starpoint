@@ -128,6 +128,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install is not supported by this provider.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	return nil, shell.Unsupported(p.Name(), "install",
 		"the operating system provider is read-only; use a package manager such as brew or apt")
 }

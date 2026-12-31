@@ -73,13 +73,13 @@ func TestInstalled(t *testing.T) {
 
 func TestInstallWithVersionPin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Set("", "cargo", "install", "ripgrep", "--version", "14.1.0")
+	r.Set("", "cargo", "install", "--version", "14.1.0", "--", "ripgrep")
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "ripgrep", Version: "14.1.0"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("cargo", "install", "ripgrep", "--version", "14.1.0") {
+	if !r.Ran("cargo", "install", "--version", "14.1.0", "--", "ripgrep") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -120,14 +120,14 @@ func TestRemoveAndDryRun(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("cargo", "install", "ripgrep") {
+	if r.Ran("cargo", "install", "--", "ripgrep") {
 		t.Error("a dry run must not run cargo install")
 	}
 }
 
 func TestUnknownCrateIsTypedNotFound(t *testing.T) {
 	p, r := newProvider(t)
-	r.SetFail(101, "error: no matching package named `nope` found", "cargo", "install", "nope")
+	r.SetFail(101, "error: no matching package named `nope` found", "cargo", "install", "--", "nope")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "nope"}})
 	pe, ok := provider.AsProviderError(err)
 	if !ok || pe.Kind != provider.ErrNotFound {

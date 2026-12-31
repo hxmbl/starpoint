@@ -144,6 +144,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a package.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	// A specific version is deliberately not accepted. `pacman -S` resolves to
 	// whatever the repository currently serves, and `pacman -U` installs from a
 	// file or URL, so neither can honour `pkg=version` the way apt can. Declaring
@@ -157,7 +160,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 				req.Package.Name, v))
 	}
 	target := req.Package.Name
-	args := []string{"-S", "--noconfirm", target}
+	args := []string{"-S", "--noconfirm", "--", target}
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeGlobal}, nil
 	}
@@ -185,7 +188,10 @@ func (p *Provider) Remove(ctx context.Context, pkg model.Package) error {
 
 // Update upgrades a package to the newest available candidate.
 func (p *Provider) Update(ctx context.Context, pkg model.Package) (*model.Installation, error) {
-	res, err := p.runner.Run(ctx, "pacman", "-S", "--noconfirm", pkg.Name)
+	if err := shell.ValidatePackageName(Name, pkg.Name); err != nil {
+		return nil, err
+	}
+	res, err := p.runner.Run(ctx, "pacman", "-S", "--noconfirm", "--", pkg.Name)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "upgrade", "could not run pacman -S", err)
 	}

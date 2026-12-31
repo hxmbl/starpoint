@@ -289,6 +289,9 @@ func normalize(name string) string {
 // Install installs into the user site, which is the only location pip can write
 // without elevation. An explicit version becomes a PEP 440 pin.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	if _, _, err := p.locate(); err != nil {
 		return nil, shell.Unsupported(p.Name(), "install", "pip is not installed")
 	}
@@ -299,7 +302,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}
-	res, err := p.runner.Run(ctx, p.binary, "install", "--user", target)
+	res, err := p.runner.Run(ctx, p.binary, "install", "--user", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run pip install", err)
 	}

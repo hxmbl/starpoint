@@ -147,7 +147,7 @@ func TestClassicDiscoversFromTheGlobalDirectory(t *testing.T) {
 
 func TestClassicInstallAndRemoveCommands(t *testing.T) {
 	p, r := newProvider(t, "1.22.19", "typescript")
-	r.Responses["yarn global add typescript@5.6.3"] = exec.Result{}
+	r.Responses["yarn global add -- typescript@5.6.3"] = exec.Result{}
 	r.Responses["yarn global remove typescript"] = exec.Result{}
 
 	if _, err := p.Install(context.Background(), provider.Request{
@@ -155,7 +155,7 @@ func TestClassicInstallAndRemoveCommands(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("yarn", "global", "add", "typescript@5.6.3") {
+	if !r.Ran("yarn", "global", "add", "--", "typescript@5.6.3") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 	if err := p.Remove(context.Background(), model.Package{Name: "typescript"}); err != nil {
@@ -173,7 +173,7 @@ func TestClassicDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("yarn", "global", "add", "typescript") {
+	if r.Ran("yarn", "global", "add", "--", "typescript") {
 		t.Error("a dry run must not invoke yarn")
 	}
 }

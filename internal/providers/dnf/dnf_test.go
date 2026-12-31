@@ -19,7 +19,7 @@ func newProvider(t *testing.T) (*Provider, *testsupport.FakeRunner) {
 	p.platform = func() bool { return true }
 	r.Set("4.19.1", "dnf", "--version")
 	// Successful mutations produce no output.
-	r.Set("", "dnf", "install", "-y", "git-2.43.0-1")
+	r.Set("", "dnf", "install", "-y", "--", "git-2.43.0-1")
 	r.Set("", "dnf", "remove", "-y", "git")
 	r.Set("", "dnf", "upgrade", "-y", "git")
 	return p, r
@@ -86,7 +86,7 @@ func TestInstallWithVersionPin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("dnf", "install", "-y", "git-2.43.0-1") {
+	if !r.Ran("dnf", "install", "-y", "--", "git-2.43.0-1") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -118,7 +118,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("dnf", "install", "-y", "git") {
+	if r.Ran("dnf", "install", "-y", "--", "git") {
 		t.Error("a dry run must not run dnf install")
 	}
 }

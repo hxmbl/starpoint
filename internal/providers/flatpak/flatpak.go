@@ -156,6 +156,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 // Install installs a system application. A channel is Flatpak's branch, which
 // selects a build line (stable, beta, ...) rather than a version.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	ref := req.Package.Name
 	if req.Package.Channel != "" {
 		ref += "//" + req.Package.Channel
@@ -163,7 +166,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeGlobal}, nil
 	}
-	res, err := p.runner.Run(ctx, "flatpak", "install", "--system", "--noninteractive", ref)
+	res, err := p.runner.Run(ctx, "flatpak", "install", "--system", "--noninteractive", "--", ref)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run flatpak install", err)
 	}

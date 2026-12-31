@@ -48,7 +48,7 @@ func newProvider(t *testing.T) (*Provider, *testsupport.FakeRunner) {
 	r.Set("nix (Nix) 2.28.3\n", "nix", "--version")
 	r.Set("", "nix", profileKey("profile", "--help")...)
 	r.Set(profileJSON, "nix", profileKey("profile", "list", "--json")...)
-	r.Set("", "nix", profileKey("profile", "install", "nixpkgs#ripgrep")...)
+	r.Set("", "nix", profileKey("profile", "install", "--", "nixpkgs#ripgrep")...)
 	r.Set("", "nix", profileKey("profile", "remove", "ripgrep")...)
 	r.Set("", "nix", profileKey("profile", "upgrade", "ripgrep")...)
 	return p, r
@@ -161,7 +161,7 @@ func TestInstallUsesNixpkgsFlake(t *testing.T) {
 	if inst == nil || inst.Version != "14.1.0" {
 		t.Errorf("install should return the installed element, got %+v", inst)
 	}
-	if !r.Ran("nix", profileKey("profile", "install", "nixpkgs#ripgrep")...) {
+	if !r.Ran("nix", profileKey("profile", "install", "--", "nixpkgs#ripgrep")...) {
 		t.Errorf("install must name the flake and package, calls: %v", r.Calls)
 	}
 }
@@ -268,7 +268,7 @@ func TestErrorClassification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		p, r := newProvider(t)
-		r.SetFail(1, tc.output, "nix", profileKey("profile", "install", "nixpkgs#ripgrep")...)
+		r.SetFail(1, tc.output, "nix", profileKey("profile", "install", "--", "nixpkgs#ripgrep")...)
 		_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "ripgrep"}})
 		pe, ok := provider.AsProviderError(err)
 		if !ok {

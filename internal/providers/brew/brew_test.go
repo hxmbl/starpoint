@@ -16,8 +16,8 @@ func newProvider(t *testing.T) (*Provider, *testsupport.FakeRunner) {
 	p := New(r)
 	r.Set("Homebrew 4.3.5\nHomebrew/homebrew-core (git revision abc123)", "brew", "--version")
 	// Successful mutations produce no output; the follow-up query does.
-	r.Set("", "brew", "install", "ripgrep")
-	r.Set("", "brew", "install", "--cask", "firefox")
+	r.Set("", "brew", "install", "--", "ripgrep")
+	r.Set("", "brew", "install", "--cask", "--", "firefox")
 	r.Set("", "brew", "uninstall", "--cask", "firefox")
 	r.Set("", "brew", "upgrade", "--cask", "firefox")
 	return p, r
@@ -100,7 +100,7 @@ func TestInstallBuildsFormulaCommand(t *testing.T) {
 	if _, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "ripgrep"}}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("brew", "install", "ripgrep") {
+	if !r.Ran("brew", "install", "--", "ripgrep") {
 		t.Errorf("expected 'brew install ripgrep', calls: %v", r.Calls)
 	}
 }
@@ -112,7 +112,7 @@ func TestInstallBuildsCaskCommand(t *testing.T) {
 	if _, err := p.Install(context.Background(), provider.Request{Package: pkg}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("brew", "install", "--cask", "firefox") {
+	if !r.Ran("brew", "install", "--cask", "--", "firefox") {
 		t.Errorf("expected 'brew install --cask firefox', calls: %v", r.Calls)
 	}
 }
@@ -127,7 +127,7 @@ func TestInstallRefusesVersionPin(t *testing.T) {
 	if !ok || pe.Kind != provider.ErrUnsupported {
 		t.Fatalf("expected an unsupported error, got %v", err)
 	}
-	if r.Ran("brew", "install", "ripgrep") {
+	if r.Ran("brew", "install", "--", "ripgrep") {
 		t.Error("no command should have been run")
 	}
 }
@@ -140,7 +140,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("brew", "install", "ripgrep") {
+	if r.Ran("brew", "install", "--", "ripgrep") {
 		t.Error("a dry run must not run brew install")
 	}
 }

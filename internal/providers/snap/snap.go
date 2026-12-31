@@ -156,6 +156,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a snap, honouring a channel when one is configured.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	args := []string{"install"}
 	if req.Package.Channel != "" {
 		args = append(args, "--channel="+req.Package.Channel)

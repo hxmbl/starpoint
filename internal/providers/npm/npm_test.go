@@ -106,16 +106,16 @@ func TestInstalledForSinglePackage(t *testing.T) {
 
 func TestInstallWithVersionAndChannel(t *testing.T) {
 	p, r := newProvider(t)
-	r.Responses["npm install -g typescript@5.6.3"] = execResult(0, "")
-	r.Responses["npm install -g typescript@next"] = execResult(0, "")
-	r.Responses["npm install -g pnpm"] = execResult(0, "")
+	r.Responses["npm install -g -- typescript@5.6.3"] = execResult(0, "")
+	r.Responses["npm install -g -- typescript@next"] = execResult(0, "")
+	r.Responses["npm install -g -- pnpm"] = execResult(0, "")
 
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "typescript", Version: "5.6.3"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("npm", "install", "-g", "typescript@5.6.3") {
+	if !r.Ran("npm", "install", "-g", "--", "typescript@5.6.3") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 
@@ -124,7 +124,7 @@ func TestInstallWithVersionAndChannel(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install with channel: %v", err)
 	}
-	if !r.Ran("npm", "install", "-g", "typescript@next") {
+	if !r.Ran("npm", "install", "-g", "--", "typescript@next") {
 		t.Errorf("a channel becomes a dist-tag, calls: %v", r.Calls)
 	}
 
@@ -133,7 +133,7 @@ func TestInstallWithVersionAndChannel(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install plain: %v", err)
 	}
-	if !r.Ran("npm", "install", "-g", "pnpm") {
+	if !r.Ran("npm", "install", "-g", "--", "pnpm") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -171,7 +171,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("npm", "install", "-g", "pnpm") {
+	if r.Ran("npm", "install", "-g", "--", "pnpm") {
 		t.Error("a dry run must not invoke npm")
 	}
 }

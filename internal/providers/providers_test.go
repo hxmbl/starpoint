@@ -1,8 +1,10 @@
 package providers
 
 import (
+	"context"
 	"testing"
 
+	"github.com/hxmbl/starpoint/internal/model"
 	"github.com/hxmbl/starpoint/internal/provider"
 	"github.com/hxmbl/starpoint/internal/resolve"
 )
@@ -34,6 +36,18 @@ func TestDefaultRegistryCoversEveryPackageManagerOnTheHost(t *testing.T) {
 	}
 	if got := len(reg.All()); got != len(want) {
 		t.Errorf("expected %d providers, found %d", len(want), got)
+	}
+}
+
+func TestEveryBuiltInProviderRejectsUnsafeInstallNames(t *testing.T) {
+	for _, p := range DefaultRegistry().All() {
+		_, err := p.Install(context.Background(), provider.Request{
+			Package: model.Package{Name: "-oAPT::Update::Pre-Invoke::=touch /tmp/PWNED"},
+		})
+		pe, ok := provider.AsProviderError(err)
+		if !ok || pe.Kind != provider.ErrInvalidInput {
+			t.Errorf("%s install error = %v, want invalid input", p.Name(), err)
+		}
 	}
 }
 

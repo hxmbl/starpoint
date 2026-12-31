@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -99,7 +101,7 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 	}
 }
 
-func TestWarningsForDuplicateAndUnnamedPackages(t *testing.T) {
+func TestWarningsForDuplicatePackages(t *testing.T) {
 	path := writeConfig(t, `
 schema = 1
 
@@ -108,17 +110,28 @@ name = "git"
 
 [[package]]
 name = "git"
-
-[[package]]
-version = "1.0"
 `)
 	doc := MustLoad(t, path)
 	joined := strings.Join(doc.Warnings, "\n")
 	if !strings.Contains(joined, "declared more than once") {
 		t.Errorf("expected a duplicate warning, got: %v", doc.Warnings)
 	}
-	if !strings.Contains(joined, "has no name") {
-		t.Errorf("expected a missing-name warning, got: %v", doc.Warnings)
+}
+
+func TestLoadRejectsUnsafePackageNames(t *testing.T) {
+	for _, name := range []string{"", "-oAPT::Update::Pre-Invoke::=touch /tmp/PWNED", "two words", "line\nbreak"} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "[[package]]\nname = "+strconv.Quote(name)+"\n")
+			if _, _, err := LoadFile(path, false); !errors.Is(err, model.ErrInvalidPackageName) {
+				t.Fatalf("LoadFile error = %v, want invalid package name", err)
+			}
+		})
+	}
+}
+
+func TestEncodeRejectsUnsafePackageNames(t *testing.T) {
+	if _, err := Encode(Raw{Packages: []model.Package{{Name: "-oAPT::Update::Pre-Invoke::=touch /tmp/PWNED"}}}); !errors.Is(err, model.ErrInvalidPackageName) {
+		t.Fatalf("Encode error = %v, want invalid package name", err)
 	}
 }
 

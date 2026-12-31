@@ -154,11 +154,14 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a package, honouring an explicit version pin.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	target := req.Package.Name
 	if req.Version() != "" {
 		target = req.Package.Name + "-" + strings.TrimPrefix(req.Version(), "=")
 	}
-	args := []string{"install", "-y", target}
+	args := []string{"install", "-y", "--", target}
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeGlobal}, nil
 	}
