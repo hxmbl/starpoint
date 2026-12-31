@@ -89,6 +89,8 @@ const (
 	ErrNetwork ErrorKind = "network"
 	// ErrConflict means the operation conflicted with existing state.
 	ErrConflict ErrorKind = "conflict"
+	// ErrInvalidInput means the requested package or provider options are not safe to run.
+	ErrInvalidInput ErrorKind = "invalid-input"
 	// ErrFailed is any other failure.
 	ErrFailed ErrorKind = "failed"
 )

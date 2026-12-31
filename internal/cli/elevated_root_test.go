@@ -88,9 +88,12 @@ case "$1 $2" in
 	[ -d "$tools" ] || exit 0
 	for t in $(ls "$tools"); do echo "$t v1.0.0"; echo "- $t"; done ;;
 "tool install")
-	mkdir -p "$bin" "$tools/$3" || exit 1
-	id -u > "$tools/$3/installed-by"
-	printf '#!/bin/sh\necho ok\n' > "$bin/$3" && chmod 755 "$bin/$3" ;;
+	shift 2
+	[ "$1" = "--" ] && shift
+	name="$1"
+	mkdir -p "$bin" "$tools/$name" || exit 1
+	id -u > "$tools/$name/installed-by"
+	printf '#!/bin/sh\necho ok\n' > "$bin/$name" && chmod 755 "$bin/$name" ;;
 *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 `

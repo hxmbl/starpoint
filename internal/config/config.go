@@ -278,6 +278,9 @@ func Encode(raw Raw) ([]byte, error) {
 	if raw.Schema == 0 {
 		raw.Schema = SchemaVersion
 	}
+	if err := validatePackageNames(raw.Packages); err != nil {
+		return nil, fmt.Errorf("encoding config: %w", err)
+	}
 	var sb strings.Builder
 	enc := toml.NewEncoder(&sb)
 	enc.Indent = "  "
@@ -291,6 +294,9 @@ func Encode(raw Raw) ([]byte, error) {
 // manifest describes software, and the settings of the machine it came from
 // (its retention window, its prompts) are not part of what it describes.
 func EncodeManifest(pkgs []model.Package) ([]byte, error) {
+	if err := validatePackageNames(pkgs); err != nil {
+		return nil, fmt.Errorf("encoding manifest: %w", err)
+	}
 	manifest := struct {
 		Schema   int             `toml:"schema"`
 		Packages []model.Package `toml:"package,omitempty"`
@@ -626,6 +632,9 @@ func LoadFile(path string, project bool) (File, []string, error) {
 	if err != nil {
 		return f, nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
+	if err := validatePackageNames(raw.Packages); err != nil {
+		return f, nil, fmt.Errorf("validating %s: %w", path, err)
+	}
 	f.Raw = raw
 	warns = append(warns, validate(f)...)
 	return f, warns, nil
@@ -671,6 +680,15 @@ func validate(f File) []string {
 			f.Path, f.Raw.Schema, SchemaVersion))
 	}
 	return out
+}
+
+func validatePackageNames(packages []model.Package) error {
+	for i, pkg := range packages {
+		if err := model.ValidatePackageName(pkg.Name); err != nil {
+			return fmt.Errorf("package #%d: %w", i+1, err)
+		}
+	}
+	return nil
 }
 
 // RenderTemplate is the documentation `str init` prints.

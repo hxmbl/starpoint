@@ -211,6 +211,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a global package, honouring a version pin or dist-tag.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	target := req.Package.Name
 	switch {
 	case req.Version() != "":
@@ -222,7 +225,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}
 	p.invalidate()
-	res, err := p.runner.Run(ctx, p.exec(), "add", "-g", target)
+	res, err := p.runner.Run(ctx, p.exec(), "add", "-g", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run pnpm add -g", err)
 	}

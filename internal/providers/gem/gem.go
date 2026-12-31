@@ -189,13 +189,17 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a gem, honouring a version pin.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeGlobal}, nil
 	}
-	args := []string{"install", req.Package.Name}
+	args := []string{"install"}
 	if req.Version() != "" {
 		args = append(args, "-v", strings.TrimPrefix(strings.TrimPrefix(req.Version(), "=="), "="))
 	}
+	args = append(args, "--", req.Package.Name)
 	res, err := p.runner.Run(ctx, "gem", args...)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run gem install", err)

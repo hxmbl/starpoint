@@ -412,31 +412,31 @@ func TestInstalledWithNoToolchainPresent(t *testing.T) {
 
 func TestInstallDefaultsToStable(t *testing.T) {
 	p, r := newProvider(t, "")
-	r.Responses["rustup toolchain install stable"] = exec.Result{Stdout: "info: unchanged\n"}
+	r.Responses["rustup toolchain install -- stable"] = exec.Result{Stdout: "info: unchanged\n"}
 	if _, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "rustc"}}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("rustup", "toolchain", "install", "stable") {
+	if !r.Ran("rustup", "toolchain", "install", "--", "stable") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
 
 func TestInstallHonoursVersionPinOverChannel(t *testing.T) {
 	p, r := newProvider(t, "")
-	r.Responses["rustup toolchain install 1.99.0"] = exec.Result{}
+	r.Responses["rustup toolchain install -- 1.99.0"] = exec.Result{}
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "rustc", Channel: "nightly", Version: "1.99.0"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("rustup", "toolchain", "install", "1.99.0") {
+	if !r.Ran("rustup", "toolchain", "install", "--", "1.99.0") {
 		t.Errorf("an exact pin must not drift to a channel, calls: %v", r.Calls)
 	}
 }
 
 func TestInstallRefreshesTheInstalledSet(t *testing.T) {
 	p, r := newProvider(t, listPlain)
-	r.Responses["rustup toolchain install stable"] = exec.Result{}
+	r.Responses["rustup toolchain install -- stable"] = exec.Result{}
 	// After installing stable the machine reports it.
 	r.Responses["rustup toolchain list -v"] = exec.Result{Stdout: listOne}
 	if _, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "rustc"}}); err != nil {
@@ -449,21 +449,20 @@ func TestInstallRefreshesTheInstalledSet(t *testing.T) {
 }
 
 func TestInstallRejectsAnInvalidToolchainName(t *testing.T) {
-	p, r := newProvider(t, "")
-	r.SetFail(1, "error: invalid toolchain name: 'not a toolchain'", "rustup", "toolchain", "install", "not a toolchain")
+	p, _ := newProvider(t, "")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "not a toolchain", Channel: "not a toolchain"}})
 	pe, ok := provider.AsProviderError(err)
 	if !ok {
 		t.Fatalf("expected a provider error, got %v", err)
 	}
-	if pe.Kind != provider.ErrUnsupported {
-		t.Errorf("an invalid toolchain name is unsupported, got %q", pe.Kind)
+	if pe.Kind != provider.ErrInvalidInput {
+		t.Errorf("an invalid toolchain name is invalid input, got %q", pe.Kind)
 	}
 }
 
 func TestInstallNetworkFailureIsTyped(t *testing.T) {
 	p, r := newProvider(t, "")
-	r.SetFail(1, "error: failed to download: network failure", "rustup", "toolchain", "install", "nightly")
+	r.SetFail(1, "error: failed to download: network failure", "rustup", "toolchain", "install", "--", "nightly")
 	_, err := p.Install(context.Background(), provider.Request{Package: model.Package{Name: "nightly"}})
 	pe, ok := provider.AsProviderError(err)
 	if !ok || pe.Kind != provider.ErrNetwork {
@@ -478,7 +477,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("rustup", "toolchain", "install", "stable") {
+	if r.Ran("rustup", "toolchain", "install", "--", "stable") {
 		t.Error("a dry run must not install anything")
 	}
 }
@@ -574,22 +573,22 @@ func TestRemoveRefusesCrates(t *testing.T) {
 
 func TestUpdateReinstallsTheToolchain(t *testing.T) {
 	p, r := newProvider(t, "")
-	r.Responses["rustup toolchain install stable"] = exec.Result{}
+	r.Responses["rustup toolchain install -- stable"] = exec.Result{}
 	if _, err := p.Update(context.Background(), model.Package{Name: "stable"}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if !r.Ran("rustup", "toolchain", "install", "stable") {
+	if !r.Ran("rustup", "toolchain", "install", "--", "stable") {
 		t.Errorf("rustup's install is how a channel is updated, calls: %v", r.Calls)
 	}
 }
 
 func TestUpdateForABinaryEntryUpdatesItsToolchain(t *testing.T) {
 	p, r := newProvider(t, "")
-	r.Responses["rustup toolchain install stable"] = exec.Result{}
+	r.Responses["rustup toolchain install -- stable"] = exec.Result{}
 	if _, err := p.Update(context.Background(), model.Package{Name: "rustc"}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if !r.Ran("rustup", "toolchain", "install", "stable") {
+	if !r.Ran("rustup", "toolchain", "install", "--", "stable") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }

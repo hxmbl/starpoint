@@ -185,6 +185,9 @@ func (p *Provider) installPrefix() string {
 
 // Install installs a formula or cask.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	if req.Version() != "" {
 		return nil, shell.Unsupported(p.Name(), "install",
 			"Homebrew cannot install a specific version; remove the version pin from the configuration or let the provider choose another")
@@ -193,7 +196,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 	if req.Package.Channel == ChannelCask {
 		args = append(args, "--cask")
 	}
-	args = append(args, req.Package.Name)
+	args = append(args, "--", req.Package.Name)
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}

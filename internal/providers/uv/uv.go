@@ -146,6 +146,9 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 
 // Install installs a uv tool, honouring a version pin.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	target := req.Package.Name
 	if req.Version() != "" {
 		target += "==" + strings.TrimPrefix(strings.TrimPrefix(req.Version(), "=="), "=")
@@ -153,7 +156,7 @@ func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.In
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}
-	res, err := p.runner.Run(ctx, "uv", "tool", "install", target)
+	res, err := p.runner.Run(ctx, "uv", "tool", "install", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run uv tool install", err)
 	}

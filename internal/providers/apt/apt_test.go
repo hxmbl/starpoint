@@ -16,8 +16,8 @@ func newProvider(t *testing.T) (*Provider, *testsupport.FakeRunner) {
 	p := New(r)
 	r.Set("apt 2.6.1 (amd64)", "apt-get", "--version")
 	// Successful mutations produce no output.
-	r.Set("", "apt-get", "install", "-y", "git=1:2.43.0-1")
-	r.Set("", "apt-get", "install", "-y", "-t", "main", "git")
+	r.Set("", "apt-get", "install", "-y", "--", "git=1:2.43.0-1")
+	r.Set("", "apt-get", "install", "-y", "-t", "main", "--", "git")
 	r.Set("", "apt-get", "remove", "-y", "git")
 	r.Set("", "apt-get", "install", "-y", "--only-upgrade", "git")
 	return p, r
@@ -85,7 +85,7 @@ func TestInstallWithVersionPin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("apt-get", "install", "-y", "git=1:2.43.0-1") {
+	if !r.Ran("apt-get", "install", "-y", "--", "git=1:2.43.0-1") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -97,7 +97,7 @@ func TestInstallWithArchiveChannel(t *testing.T) {
 	if _, err := p.Install(context.Background(), provider.Request{Package: pkg}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("apt-get", "install", "-y", "-t", "main", "git") {
+	if !r.Ran("apt-get", "install", "-y", "-t", "main", "--", "git") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -129,7 +129,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("apt-get", "install", "-y", "git") {
+	if r.Ran("apt-get", "install", "-y", "--", "git") {
 		t.Error("a dry run must not run apt-get install")
 	}
 }

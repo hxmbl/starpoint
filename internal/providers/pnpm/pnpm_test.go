@@ -136,15 +136,15 @@ func TestDiscoverToleratesProgressOutput(t *testing.T) {
 
 func TestInstallPinAndChannel(t *testing.T) {
 	p, r := newProvider(t)
-	r.Responses["pnpm add -g vite@5.4.10"] = exec.Result{}
-	r.Responses["pnpm add -g vite@next"] = exec.Result{}
+	r.Responses["pnpm add -g -- vite@5.4.10"] = exec.Result{}
+	r.Responses["pnpm add -g -- vite@next"] = exec.Result{}
 
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "vite", Version: "5.4.10"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("pnpm", "add", "-g", "vite@5.4.10") {
+	if !r.Ran("pnpm", "add", "-g", "--", "vite@5.4.10") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 	if _, err := p.Install(context.Background(), provider.Request{
@@ -152,7 +152,7 @@ func TestInstallPinAndChannel(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("install with channel: %v", err)
 	}
-	if !r.Ran("pnpm", "add", "-g", "vite@next") {
+	if !r.Ran("pnpm", "add", "-g", "--", "vite@next") {
 		t.Errorf("a channel becomes a dist-tag, calls: %v", r.Calls)
 	}
 }
@@ -190,7 +190,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("pnpm", "add", "-g", "vite") {
+	if r.Ran("pnpm", "add", "-g", "--", "vite") {
 		t.Error("a dry run must not invoke pnpm")
 	}
 }

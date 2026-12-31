@@ -151,13 +151,13 @@ func TestInstalled(t *testing.T) {
 
 func TestInstallHonoursAPin(t *testing.T) {
 	p, r := newProvider(t)
-	r.Responses["gem install rake -v 13.0.6"] = exec.Result{}
+	r.Responses["gem install -v 13.0.6 -- rake"] = exec.Result{}
 	if _, err := p.Install(context.Background(), provider.Request{
 		Package: model.Package{Name: "rake", Version: "13.0.6"},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if !r.Ran("gem", "install", "rake", "-v", "13.0.6") {
+	if !r.Ran("gem", "install", "-v", "13.0.6", "--", "rake") {
 		t.Errorf("calls: %v", r.Calls)
 	}
 }
@@ -199,7 +199,7 @@ func TestDryRunDoesNotInstall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if r.Ran("gem", "install", "rake") {
+	if r.Ran("gem", "install", "--", "rake") {
 		t.Error("a dry run must not invoke gem")
 	}
 }

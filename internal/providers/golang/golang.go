@@ -266,6 +266,9 @@ func goVersion(requested string) string {
 
 // Install installs a module, honouring an explicit version pin.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	if !IsModulePath(req.Package.Name) {
 		return nil, shell.Unsupported(p.Name(), "install",
 			"go install needs a module path (for example golang.org/x/tools/gopls), not the binary name")

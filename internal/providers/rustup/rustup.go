@@ -402,11 +402,14 @@ func (p *Provider) Installed(ctx context.Context, pkg model.Package) (*model.Ins
 // Install installs a toolchain. For an entry naming a toolchain binary this
 // installs the toolchain that provides it.
 func (p *Provider) Install(ctx context.Context, req provider.Request) (*model.Installation, error) {
+	if err := shell.ValidatePackageName(Name, req.Package.Name); err != nil {
+		return nil, err
+	}
 	if req.DryRun {
 		return &model.Installation{Name: req.Package.Name, Provider: p.Name(), Scope: model.ScopeUser}, nil
 	}
 	target := InstallTarget(req.Package)
-	res, err := p.runner.Run(ctx, "rustup", "toolchain", "install", target)
+	res, err := p.runner.Run(ctx, "rustup", "toolchain", "install", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "install", "could not run rustup toolchain install", err)
 	}
@@ -468,7 +471,7 @@ func (p *Provider) Remove(ctx context.Context, pkg model.Package) error {
 // for an installed channel fetches a newer build of that channel.
 func (p *Provider) Update(ctx context.Context, pkg model.Package) (*model.Installation, error) {
 	target := InstallTarget(pkg)
-	res, err := p.runner.Run(ctx, "rustup", "toolchain", "install", target)
+	res, err := p.runner.Run(ctx, "rustup", "toolchain", "install", "--", target)
 	if err != nil {
 		return nil, shell.Failure(p.Name(), "upgrade", "could not run rustup toolchain install", err)
 	}
